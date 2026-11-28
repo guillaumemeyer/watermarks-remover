@@ -1507,6 +1507,11 @@ _META_CONTENT_VALUE_RE = re.compile(
 )
 
 
+# Claude Artifact pages use this meta to control safe-area layout. The vendor
+# prefix is a namespace here, not a provenance mark.
+_LAYOUT_META_NAME = "claude:viewport-fit-sides"
+
+
 def _meta_tag_is_ai(tag: str) -> bool:
     """True when an HTML <meta> tag is evidence of a provenance mark.
 
@@ -1525,6 +1530,9 @@ def _meta_tag_is_ai(tag: str) -> bool:
     # Blanking is skipped only when the value is genuinely unterminated, and an
     # unterminated tag keeps the whole-tag scan.
     skeleton = _META_CONTENT_VALUE_RE.sub(r"\g<1>\g<2>\g<2>", tag)
+    # Blank only the known layout name, so the rest of the tag is still scanned.
+    if name.lower() == _LAYOUT_META_NAME:
+        skeleton = skeleton.replace(name, "", 1)
     if AI_META_NAME_RE.search(skeleton) or any(
         h.decode("ascii", "ignore").lower() in skeleton.lower() for h in AI_META_HINTS[:12]
     ):
