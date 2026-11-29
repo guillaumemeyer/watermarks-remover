@@ -19,16 +19,16 @@ REWRITE_BASE_URL ?= https://api.deepseek.com
 REWRITE_ALLOW_REMOTE ?= --rewrite-allow-remote
 
 test:
-	$(PYTHON) -m pytest
+	uv run --locked pytest
 
 lint:
-	$(PYTHON) -m ruff check service tests
+	uv run --locked ruff check service tests
 
 format:
-	$(PYTHON) -m ruff format --check service tests
+	uv run --locked ruff format --check service tests
 
 lint-fix:
-	$(PYTHON) -m ruff check --fix service tests
+	uv run --locked ruff check --fix service tests
 
 smoke:
 	./service/scripts/smoke.sh

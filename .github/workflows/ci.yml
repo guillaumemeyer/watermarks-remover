@@ -20,26 +20,29 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install test deps
-        run: python -m pip install -r requirements-dev.txt
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.13.10"
+      - name: Install locked development dependencies
+        run: uv sync --locked --python 3.12
 
       - name: Test
-        run: python -m pytest -q
+        run: uv run --locked python -m pytest -q
 
       - name: Validate OpenAPI spec
         if: matrix.os == 'ubuntu-latest'
         run: |
-          python -c "import sys; sys.path.insert(0, 'service/scripts'); import server; from openapi_spec_validator import validate; validate(server.openapi_spec())"
+          uv run --locked python -c "import sys; sys.path.insert(0, 'service/scripts'); import server; from openapi_spec_validator import validate; validate(server.openapi_spec())"
 
       - name: Smoke (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
-          python service/scripts/clean_text.py tests/fixtures/sample_watermarked.txt -o "$env:TEMP/wm.cleaned.txt" --stats &&
-          python service/scripts/rewrite_text.py tests/fixtures/sample_watermarked.txt --backend print-prompt > $null &&
-          python service/scripts/clean_file.py tests/fixtures/sample_ai.md -o "$env:TEMP/sample_ai.cleaned.md" &&
-          python service/scripts/clean_file.py tests/fixtures/sample_ai.html -o "$env:TEMP/sample_ai.cleaned.html" &&
-          python service/scripts/clean_file.py tests/fixtures/sample_meta.svg -o "$env:TEMP/sample_meta.cleaned.svg"
+          uv run --locked python service/scripts/clean_text.py tests/fixtures/sample_watermarked.txt -o "$env:TEMP/wm.cleaned.txt" --stats &&
+          uv run --locked python service/scripts/rewrite_text.py tests/fixtures/sample_watermarked.txt --backend print-prompt > $null &&
+          uv run --locked python service/scripts/clean_file.py tests/fixtures/sample_ai.md -o "$env:TEMP/sample_ai.cleaned.md" &&
+          uv run --locked python service/scripts/clean_file.py tests/fixtures/sample_ai.html -o "$env:TEMP/sample_ai.cleaned.html" &&
+          uv run --locked python service/scripts/clean_file.py tests/fixtures/sample_meta.svg -o "$env:TEMP/sample_meta.cleaned.svg"
 
       - name: Validate setup .ps1 scripts
         if: matrix.os == 'windows-latest'
@@ -57,8 +60,9 @@ jobs:
       - name: Audit dependencies (pip-audit)
         if: matrix.os == 'ubuntu-latest'
         run: |
-          python -m pip_audit -r requirements-dev.txt \
-            -r service/scripts/requirements-synthid-scorer.txt
+          uv export --locked --only-group dev --no-hashes --format requirements-txt --output-file "$RUNNER_TEMP/dev.txt" >/dev/null
+          uv run --locked pip-audit --no-deps --disable-pip -r "$RUNNER_TEMP/dev.txt"
+          uv run --locked pip-audit -r service/scripts/requirements-synthid-scorer.txt
 
   lint:
     runs-on: ubuntu-latest
@@ -68,14 +72,17 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install test deps
-        run: python -m pip install -r requirements-dev.txt
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.13.10"
+      - name: Install locked development dependencies
+        run: uv sync --locked --python 3.12
 
       - name: Lint
-        run: python -m ruff check service tests
+        run: uv run --locked python -m ruff check service tests
 
       - name: Format check
-        run: python -m ruff format --check service tests
+        run: uv run --locked python -m ruff format --check service tests
 
   # Optional backends (CtrlRegen, MarkLLM, MarkDiffusion) are installed only by
   # their own setup_*.sh / Dockerfile.*, which CI never builds. A bad pin in one

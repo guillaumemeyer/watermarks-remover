@@ -1,5 +1,5 @@
 # Ruff configuration — lint + format.
-# Version pinned in requirements-dev.txt (exact pins, no drift).
+# Version pinned in pyproject.toml's dev group (exact pins, no drift).
 line-length = 100
 target-version = "py312"
 

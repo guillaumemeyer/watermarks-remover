@@ -458,7 +458,7 @@ def test_clean_staged_symlinked_path_exits_partial_end_to_end(tmp_path, monkeypa
 
 def test_pre_commit_hooks_manifest_defines_both_hooks():
     """Verify that .pre-commit-hooks.yaml declares watermarks-remover-check and clean."""
-    # No PyYAML in this project's stdlib-only test deps (requirements-dev.txt) —
+    # No PyYAML in this project's stdlib-only test deps —
     # check the manifest's shape textually rather than adding a parser dependency.
     text = (ROOT / ".pre-commit-hooks.yaml").read_text(encoding="utf-8")
     assert "id: watermarks-remover-check" in text

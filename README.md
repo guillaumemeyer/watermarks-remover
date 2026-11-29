@@ -1216,8 +1216,8 @@ repos:
 ## Tests
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install pytest
-.venv/bin/python -m pytest          # or: make test
+uv sync --locked --python 3.12      # root dev tools; optional backends stay separate
+uv run --locked pytest              # or: make test
 make smoke                          # quick CLI smoke on fixtures
 ```
 
