@@ -270,6 +270,24 @@ def test_safe_write_bytes_preserves_concurrent_permission_restriction(tmp_path: 
     assert stat.S_IMODE(dest.stat().st_mode) == 0o640
 
 
+@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="requires POSIX file mode support")
+def test_safe_write_bytes_preserves_permission_restriction_at_replace(tmp_path: Path, monkeypatch):
+    dest = tmp_path / "script.sh"
+    dest.write_bytes(b"before")
+    dest.chmod(0o755)
+    real_replace = os.replace
+
+    def _replace(src: str, dst: str | Path) -> None:
+        dest.chmod(0o640)
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", _replace)
+    safe_write_bytes(dest, b"after")
+
+    assert dest.read_bytes() == b"after"
+    assert stat.S_IMODE(dest.stat().st_mode) == 0o640
+
+
 def test_safe_write_bytes_without_fchmod(tmp_path: Path, monkeypatch):
     # os.fchmod is POSIX-only; on Windows the write must still go through.
     monkeypatch.delattr(os, "fchmod", raising=False)

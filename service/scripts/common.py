@@ -281,7 +281,19 @@ def safe_write_bytes(path: str | Path, data: bytes) -> None:
             raise OSError(f"refusing to write through symlink: {dest}")
         existing_mode = stat.S_IMODE(existing_stat.st_mode) & 0o777
     fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=str(parent))
+    source_fd = None
     try:
+        if existing_stat is not None and hasattr(os, "fchmod"):
+            # Keep a metadata-only handle to the original inode so a chmod
+            # racing with os.replace can still be observed after replacement.
+            source_flags = getattr(os, "O_PATH", getattr(os, "O_EVTONLY", os.O_RDONLY))
+            source_fd = os.open(dest, source_flags | getattr(os, "O_NOFOLLOW", 0))
+            source_open_stat = os.fstat(source_fd)
+            if stat.S_ISLNK(source_open_stat.st_mode) or (
+                source_open_stat.st_dev,
+                source_open_stat.st_ino,
+            ) != (existing_stat.st_dev, existing_stat.st_ino):
+                raise OSError(f"destination changed while writing: {dest}")
         # mkstemp creates 0600. Preserve an existing destination's ordinary
         # permission bits (0o777, clearing setuid/setgid/sticky), or use the
         # umask-default mode for a new file. Apply the mode after writing.
@@ -313,9 +325,20 @@ def safe_write_bytes(path: str | Path, data: bytes) -> None:
                     if current_mode != mode:
                         os.fchmod(f.fileno(), current_mode)
                         os.fsync(f.fileno())
+                        mode = current_mode
                 # POSIX permits replacing an open temp file. Keep the final
                 # mode check adjacent to replacement; Windows closes it first.
                 os.replace(tmp_name, dest)
+                if source_fd is not None:
+                    # A chmod can land after the final path check but before
+                    # os.replace. Intersect the current modes on both inodes
+                    # so that a restriction at that boundary survives.
+                    source_mode = stat.S_IMODE(os.fstat(source_fd).st_mode) & 0o777
+                    replacement_mode = stat.S_IMODE(os.fstat(f.fileno()).st_mode) & 0o777
+                    current_mode = mode & source_mode & replacement_mode
+                    if current_mode != replacement_mode:
+                        os.fchmod(f.fileno(), current_mode)
+                        os.fsync(f.fileno())
             else:
                 os.fsync(f.fileno())
         if not hasattr(os, "fchmod"):
@@ -324,6 +347,10 @@ def safe_write_bytes(path: str | Path, data: bytes) -> None:
         with contextlib.suppress(OSError):
             os.unlink(tmp_name)
         raise
+    finally:
+        if source_fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(source_fd)
 
 
 def safe_write_text(path: str | Path, text: str) -> None:
