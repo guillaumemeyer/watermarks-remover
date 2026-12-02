@@ -288,6 +288,38 @@ def test_safe_write_bytes_preserves_permission_restriction_at_replace(tmp_path: 
     assert stat.S_IMODE(dest.stat().st_mode) == 0o640
 
 
+@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="requires POSIX file mode support")
+def test_safe_write_bytes_closes_temp_descriptor_when_source_open_fails(
+    tmp_path: Path, monkeypatch
+):
+    dest = tmp_path / "script.sh"
+    dest.write_bytes(b"before")
+    real_mkstemp = common.tempfile.mkstemp
+    real_open = os.open
+    temp_fd = None
+
+    def _mkstemp(*args, **kwargs):
+        nonlocal temp_fd
+        temp_fd, temp_name = real_mkstemp(*args, **kwargs)
+        return temp_fd, temp_name
+
+    def _open(path, flags, *args, **kwargs):
+        if Path(path) == dest:
+            raise FileNotFoundError(dest)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(common.tempfile, "mkstemp", _mkstemp)
+    monkeypatch.setattr(os, "open", _open)
+
+    with pytest.raises(FileNotFoundError):
+        safe_write_bytes(dest, b"after")
+
+    assert temp_fd is not None
+    with pytest.raises(OSError):
+        os.fstat(temp_fd)
+    assert not list(tmp_path.glob(".script.sh.*.tmp"))
+
+
 def test_safe_write_bytes_without_fchmod(tmp_path: Path, monkeypatch):
     # os.fchmod is POSIX-only; on Windows the write must still go through.
     monkeypatch.delattr(os, "fchmod", raising=False)

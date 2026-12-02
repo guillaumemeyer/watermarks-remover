@@ -283,21 +283,21 @@ def safe_write_bytes(path: str | Path, data: bytes) -> None:
     fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=str(parent))
     source_fd = None
     try:
-        if existing_stat is not None and hasattr(os, "fchmod"):
-            # Keep a metadata-only handle to the original inode so a chmod
-            # racing with os.replace can still be observed after replacement.
-            source_flags = getattr(os, "O_PATH", getattr(os, "O_EVTONLY", os.O_RDONLY))
-            source_fd = os.open(dest, source_flags | getattr(os, "O_NOFOLLOW", 0))
-            source_open_stat = os.fstat(source_fd)
-            if stat.S_ISLNK(source_open_stat.st_mode) or (
-                source_open_stat.st_dev,
-                source_open_stat.st_ino,
-            ) != (existing_stat.st_dev, existing_stat.st_ino):
-                raise OSError(f"destination changed while writing: {dest}")
-        # mkstemp creates 0600. Preserve an existing destination's ordinary
-        # permission bits (0o777, clearing setuid/setgid/sticky), or use the
-        # umask-default mode for a new file. Apply the mode after writing.
         with os.fdopen(fd, "wb") as f:
+            if existing_stat is not None and hasattr(os, "fchmod"):
+                # Keep a metadata-only handle to the original inode so a chmod
+                # racing with os.replace can still be observed after replacement.
+                source_flags = getattr(os, "O_PATH", getattr(os, "O_EVTONLY", os.O_RDONLY))
+                source_fd = os.open(dest, source_flags | getattr(os, "O_NOFOLLOW", 0))
+                source_open_stat = os.fstat(source_fd)
+                if stat.S_ISLNK(source_open_stat.st_mode) or (
+                    source_open_stat.st_dev,
+                    source_open_stat.st_ino,
+                ) != (existing_stat.st_dev, existing_stat.st_ino):
+                    raise OSError(f"destination changed while writing: {dest}")
+            # mkstemp creates 0600. Preserve an existing destination's ordinary
+            # permission bits (0o777, clearing setuid/setgid/sticky), or use the
+            # umask-default mode for a new file. Apply the mode after writing.
             f.write(data)
             f.flush()
             # Windows has no fchmod or POSIX mode bits to restore.
