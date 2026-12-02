@@ -136,6 +136,29 @@ def test_clean_file_in_place_noop_refuses_symlink(tmp_path: Path):
     assert not link.with_suffix(".sh.bak").exists()
 
 
+def test_clean_file_in_place_changed_text_refuses_symlink_before_backup(tmp_path: Path):
+    clean_file_py = SCRIPTS / "clean_file.py"
+    target = tmp_path / "target.sh"
+    target.write_bytes("#!/bin/sh\necho hi\u200b\n".encode())
+    link = tmp_path / "link.sh"
+    try:
+        link.symlink_to(target)
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f"symlink creation unavailable: {exc}")
+
+    proc = subprocess.run(
+        [sys.executable, str(clean_file_py), str(link), "--in-place"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode != 0
+    assert "refusing to write through symlink" in proc.stderr.lower()
+    assert target.read_bytes() == "#!/bin/sh\necho hi\u200b\n".encode()
+    assert not link.with_suffix(".sh.bak").exists()
+
+
 @pytest.mark.parametrize(
     ("filename", "data"),
     [

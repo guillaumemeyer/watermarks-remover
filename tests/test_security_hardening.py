@@ -208,7 +208,7 @@ def test_safe_write_bytes_and_backup_path_clear_special_mode_bits(tmp_path: Path
     dest.chmod(0o1755)
     real_stat = dest.lstat()
     special_stat = os.stat_result(
-        (stat.S_IFREG | 0o6755, *real_stat[1:]),
+        (stat.S_IFREG | 0o7755, *real_stat[1:]),
     )
     orig_lstat = Path.lstat
     orig_fstat = os.fstat
@@ -231,7 +231,7 @@ def test_safe_write_bytes_and_backup_path_clear_special_mode_bits(tmp_path: Path
 
     dest_stat = orig_lstat(dest)
     special_after_stat = os.stat_result(
-        (stat.S_IFREG | 0o6755, *dest_stat[1:]),
+        (stat.S_IFREG | 0o7755, *dest_stat[1:]),
     )
 
     def _fake_fstat(fd: int):
@@ -245,6 +245,29 @@ def test_safe_write_bytes_and_backup_path_clear_special_mode_bits(tmp_path: Path
     assert created is True
     assert recorded_modes[-1] == 0o755
     assert stat.S_IMODE(bak.stat().st_mode) == 0o755
+
+
+@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="requires POSIX file mode support")
+def test_safe_write_bytes_preserves_concurrent_permission_restriction(tmp_path: Path, monkeypatch):
+    dest = tmp_path / "script.sh"
+    dest.write_bytes(b"before")
+    dest.chmod(0o755)
+    real_fsync = os.fsync
+    restricted = False
+
+    def _fsync(fd: int) -> None:
+        nonlocal restricted
+        real_fsync(fd)
+        if not restricted:
+            dest.chmod(0o640)
+            restricted = True
+
+    monkeypatch.setattr(os, "fsync", _fsync)
+    safe_write_bytes(dest, b"after")
+
+    assert restricted
+    assert dest.read_bytes() == b"after"
+    assert stat.S_IMODE(dest.stat().st_mode) == 0o640
 
 
 def test_safe_write_bytes_without_fchmod(tmp_path: Path, monkeypatch):

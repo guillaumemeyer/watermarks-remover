@@ -164,10 +164,10 @@ def main() -> int:
         )
         cleaned_bytes = cleaned.encode("utf-8", errors="surrogateescape")
         changed = cleaned_bytes != raw
-        if args.in_place and not changed and args.path.is_symlink():
-            # Keep the write helper's symlink refusal even when this run has
-            # no content changes and therefore does not need a backup.
-            safe_write_text(dest, cleaned)
+        if args.in_place and args.path.is_symlink():
+            # Refuse before backup_path can copy through the symlink and leave
+            # a sidecar behind when the later write helper rejects the path.
+            raise OSError(f"refusing to write through symlink: {dest}")
         if args.in_place and changed:
             bak, created = backup_path(args.path)
             if not created and not args.quiet:

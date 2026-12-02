@@ -274,6 +274,7 @@ def safe_write_bytes(path: str | Path, data: bytes) -> None:
     try:
         existing_stat = dest.lstat()
     except FileNotFoundError:
+        existing_stat = None
         existing_mode = None
     else:
         if stat.S_ISLNK(existing_stat.st_mode):
@@ -291,8 +292,34 @@ def safe_write_bytes(path: str | Path, data: bytes) -> None:
             if hasattr(os, "fchmod"):
                 mode = existing_mode if existing_mode is not None else _default_file_mode()
                 os.fchmod(f.fileno(), mode)
-            os.fsync(f.fileno())
-        os.replace(tmp_name, dest)
+                os.fsync(f.fileno())
+                if existing_stat is not None:
+                    # Re-read immediately before replacement. If another
+                    # process tightened or otherwise changed the mode while
+                    # this temp file was being written, carrying forward the
+                    # initial lstat mode would silently undo that change.
+                    try:
+                        current_stat = dest.lstat()
+                    except FileNotFoundError:
+                        raise OSError(f"destination changed while writing: {dest}") from None
+                    if stat.S_ISLNK(current_stat.st_mode):
+                        raise OSError(f"refusing to write through symlink: {dest}")
+                    if (current_stat.st_dev, current_stat.st_ino) != (
+                        existing_stat.st_dev,
+                        existing_stat.st_ino,
+                    ):
+                        raise OSError(f"destination changed while writing: {dest}")
+                    current_mode = stat.S_IMODE(current_stat.st_mode) & 0o777
+                    if current_mode != mode:
+                        os.fchmod(f.fileno(), current_mode)
+                        os.fsync(f.fileno())
+                # POSIX permits replacing an open temp file. Keep the final
+                # mode check adjacent to replacement; Windows closes it first.
+                os.replace(tmp_name, dest)
+            else:
+                os.fsync(f.fileno())
+        if not hasattr(os, "fchmod"):
+            os.replace(tmp_name, dest)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp_name)
