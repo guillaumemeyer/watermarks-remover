@@ -819,6 +819,7 @@ def clean_markdown(text: str) -> tuple[str, list[str]]:
     if m:
         block = m.group(1)
         body = text[m.end() :]
+        newline = "\r\n" if "\r\n" in block else "\n"
         block_lines = block.splitlines()
         rows = _parse_simple_yaml_keys(block)
         row_at = {i: n for n, (_k, _l, i) in enumerate(rows)}
@@ -874,11 +875,11 @@ def clean_markdown(text: str) -> tuple[str, list[str]]:
             # line endings) when no provenance field was removed.
             out = text
         else:
-            new_block = "\n".join(kept).strip("\n")
+            new_block = newline.join(kept).strip("\r\n")
             if new_block:
-                out = f"---\n{new_block}\n---\n{body}"
+                out = f"---{newline}{new_block}{newline}---{newline}{body}"
             else:
-                out = body.lstrip("\n")
+                out = body.lstrip("\r\n")
                 actions.append("removed empty frontmatter block")
     else:
         out = text

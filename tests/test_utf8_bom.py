@@ -209,8 +209,8 @@ def test_read_text_input_strips_leading_utf8_bom_only(tmp_path: Path):
 
 
 def test_clean_markdown_and_container_preserve_untouched_bom_crlf_frontmatter(tmp_path: Path):
-    raw = UTF8_BOM + b"---\r\ntitle: Notes\r\n---\r\n# Body\r\n"
-    text = "---\r\ntitle: Notes\r\n---\r\n# Body\r\n"
+    raw = UTF8_BOM + b"---\r\ntitle: demo\r\n---\r\nbody\r\n"
+    text = "---\r\ntitle: demo\r\n---\r\nbody\r\n"
 
     cleaned_text, actions = clean_markdown(text)
     assert cleaned_text == text
@@ -230,6 +230,21 @@ def test_clean_markdown_and_container_preserve_untouched_bom_crlf_frontmatter(tm
     assert clean_res.stdout == ""
     assert src.read_bytes() == raw
     assert src.stat().st_mtime_ns == orig_mtime
+
+
+def test_clean_markdown_removes_provenance_and_preserves_bom_crlf_frontmatter(
+    tmp_path: Path,
+):
+    raw = UTF8_BOM + b"---\r\ngenerator: ChatGPT\r\ntitle: demo\r\n---\r\nbody\r\n"
+    expected = UTF8_BOM + b"---\r\ntitle: demo\r\n---\r\nbody\r\n"
+
+    src = tmp_path / "provenance.md"
+    src.write_bytes(raw)
+    out = tmp_path / "provenance.cleaned.md"
+    result = clean_container(src, out)
+
+    assert result["changed"] is True
+    assert out.read_bytes() == expected
 
 
 def test_clean_container_preserves_untouched_crlf_frontmatter_when_cleaning_body_comment(
