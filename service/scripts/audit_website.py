@@ -92,11 +92,8 @@ def parse_sitemap(data: bytes) -> tuple[str, list[str]]:
     if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
         raise ValueError("sitemap declares a DTD / entities; refusing to parse")
 
-    view = memoryview(data)
-    root = ET.fromstringlist(
-        view[offset : offset + chunk_size] for offset in range(0, len(view), chunk_size)
-    )
-    del view, data
+    root = ET.fromstring(data)  # noqa: S314 - DTD/entity declarations rejected above
+    del data
     kind = _local(root.tag)
     urls = []
     for el in root.iter():
