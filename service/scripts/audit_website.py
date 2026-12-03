@@ -70,13 +70,17 @@ def _local(tag: str) -> str:
 
 def parse_sitemap(data: bytes) -> tuple[str, list[str]]:
     """Parse a (possibly gzip-compressed) sitemap into (kind, urls)."""
+    chunk_size = 256 << 10
     if data[:2] == b"\x1f\x8b":
-        with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
-            data = stream.read(MAX_SITEMAP_DECOMPRESSED_BYTES + 1)
-        if len(data) > MAX_SITEMAP_DECOMPRESSED_BYTES:
-            raise ValueError(
-                f"sitemap decompressed size exceeds cap ({MAX_SITEMAP_DECOMPRESSED_BYTES} bytes)"
-            )
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream, io.BytesIO() as expanded:
+            limit = MAX_SITEMAP_DECOMPRESSED_BYTES + 1
+            while chunk := stream.read(min(chunk_size, limit - expanded.tell())):
+                expanded.write(chunk)
+            if expanded.tell() == limit:
+                raise ValueError(
+                    f"sitemap decompressed size exceeds cap ({MAX_SITEMAP_DECOMPRESSED_BYTES} bytes)"
+                )
+            data = expanded.getvalue()
     elif len(data) > MAX_SITEMAP_DECOMPRESSED_BYTES:
         raise ValueError(f"sitemap size exceeds cap ({MAX_SITEMAP_DECOMPRESSED_BYTES} bytes)")
 
@@ -88,7 +92,11 @@ def parse_sitemap(data: bytes) -> tuple[str, list[str]]:
     if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
         raise ValueError("sitemap declares a DTD / entities; refusing to parse")
 
-    root = ET.fromstring(data)  # noqa: S314 - DTD/entity declarations rejected above
+    view = memoryview(data)
+    root = ET.fromstringlist(
+        view[offset : offset + chunk_size] for offset in range(0, len(view), chunk_size)
+    )
+    del view, data
     kind = _local(root.tag)
     urls = []
     for el in root.iter():
