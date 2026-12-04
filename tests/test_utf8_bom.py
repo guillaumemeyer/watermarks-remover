@@ -247,6 +247,21 @@ def test_clean_markdown_removes_provenance_and_preserves_bom_crlf_frontmatter(
     assert out.read_bytes() == expected
 
 
+def test_clean_markdown_removing_only_provenance_preserves_body_leading_blank_line(
+    tmp_path: Path,
+):
+    raw = UTF8_BOM + b"---\r\ngenerator: ChatGPT\r\n---\r\n\r\n# Body\r\n"
+    expected = UTF8_BOM + b"\r\n# Body\r\n"
+
+    src = tmp_path / "provenance-only.md"
+    src.write_bytes(raw)
+    out = tmp_path / "provenance-only.cleaned.md"
+    result = clean_container(src, out)
+
+    assert result["changed"] is True
+    assert out.read_bytes() == expected
+
+
 def test_clean_container_preserves_untouched_crlf_frontmatter_when_cleaning_body_comment(
     tmp_path: Path,
 ):

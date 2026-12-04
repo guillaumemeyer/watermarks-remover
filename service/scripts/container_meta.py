@@ -879,7 +879,7 @@ def clean_markdown(text: str) -> tuple[str, list[str]]:
             if new_block:
                 out = f"---{newline}{new_block}{newline}---{newline}{body}"
             else:
-                out = body.lstrip("\r\n")
+                out = body
                 actions.append("removed empty frontmatter block")
     else:
         out = text
