@@ -1507,6 +1507,118 @@ _META_CONTENT_VALUE_RE = re.compile(
 )
 
 
+# `data-ai*` provenance attributes are read from the attribute list of an
+# opening tag, not by regex over the whole document: the value may contain the
+# other quote (`data-ai-summary="Bob's review"`, #415), a line feed, or `>`,
+# and literal `data-ai=` text inside another attribute's value is not an
+# attribute at all (#415 review). `_iter_data_ai_attributes` walks the tag with
+# the same quote rules as `_find_tag_end` and yields the attribute's own span.
+# Raw-text and RCDATA elements whose contents are not markup: a `<b'` or an
+# unterminated quote inside `<textarea>` must not be parsed as a tag and must
+# not swallow the elements that follow it.
+_RAW_TEXT_CLOSE_RES = {
+    name: re.compile(rf"</{name}(?=[\s/>])", re.I)
+    for name in ("script", "style", "title", "textarea", "xmp")
+}
+
+
+def _iter_opening_tag_spans(text: str) -> Iterator[tuple[int, int]]:
+    """Yield (start, end) for each opening tag, quote-aware and linear.
+
+    Raw-text and RCDATA contents (``<script>``, ``<style>``, ``<title>``,
+    ``<textarea>``, ``<xmp>``) are skipped through their closing tag, so a
+    tag-like string inside them is never reported as an element.
+    """
+    n = len(text)
+    i = text.find("<")
+    while i >= 0:
+        j = i + 1
+        if j < n and (text[j].isalpha() or text[j] in "_:"):
+            end = _find_tag_end(text, i)
+            yield i, end
+            k = j
+            while k < end and text[k] not in _HTML_SPACE + "/>":
+                k += 1
+            close_re = _RAW_TEXT_CLOSE_RES.get(text[j:k].lower())
+            if close_re is not None:
+                close = close_re.search(text, end)
+                i = close.start() if close else n
+            else:
+                i = text.find("<", end)
+        else:
+            i = text.find("<", i + 1)
+
+
+def _is_data_ai_attribute(name: str) -> bool:
+    """True for `data-ai`, `data-ai-*` and `data-ai_*`; not `data-aid` (#395)."""
+    lower = name.lower()
+    return lower == "data-ai" or lower.startswith(("data-ai-", "data-ai_"))
+
+
+def _iter_data_ai_attributes(text: str) -> Iterator[tuple[int, int, str]]:
+    """Yield (start, end, source) for each `data-ai*` attribute in an opening tag.
+
+    *start*/*end* bound the attribute name through the end of its value. The
+    walk is per tag: a `data-ai=` substring inside another attribute's value is
+    skipped with that value, so removal can never consume body text or the rest
+    of the tag.
+    """
+    for tag_start, tag_end in _iter_opening_tag_spans(text):
+        tag = text[tag_start:tag_end]
+        n = len(tag)
+        i = 1
+        while i < n and tag[i] not in _HTML_SPACE + "/>":
+            i += 1  # skip the tag name
+        while i < n:
+            while i < n and tag[i] in _HTML_SPACE + "/":
+                i += 1
+            if i >= n or tag[i] == ">":
+                break
+            name_start = i
+            while i < n and tag[i] not in _HTML_SPACE + "=/>":
+                i += 1
+            name_end = i
+            while i < n and tag[i] in _HTML_SPACE:
+                i += 1
+            has_value = i < n and tag[i] == "="
+            attr_end = name_end
+            if has_value:
+                i += 1
+                while i < n and tag[i] in _HTML_SPACE:
+                    i += 1
+                if i < n and tag[i] in "\"'":
+                    quote = tag[i]
+                    i += 1
+                    while i < n and tag[i] != quote:
+                        i += 1
+                    if i < n:
+                        i += 1
+                else:
+                    while i < n and tag[i] not in _HTML_SPACE + ">":
+                        i += 1
+                attr_end = i
+            if has_value and _is_data_ai_attribute(tag[name_start:name_end]):
+                start = tag_start + name_start
+                end = tag_start + attr_end
+                yield start, end, text[start:end]
+
+
+def _drop_data_ai_attributes(text: str) -> tuple[str, int]:
+    """Remove every `data-ai*` attribute from opening tags, with its leading space."""
+    out: list[str] = []
+    last = 0
+    count = 0
+    for attr_start, end, _ in _iter_data_ai_attributes(text):
+        start = attr_start
+        while start > last and text[start - 1] in _HTML_SPACE:
+            start -= 1
+        out.append(text[last:start])
+        last = end
+        count += 1
+    out.append(text[last:])
+    return "".join(out), count
+
+
 def _meta_tag_is_ai(tag: str) -> bool:
     """True when an HTML <meta> tag is evidence of a provenance mark.
 
@@ -1541,8 +1653,12 @@ _HTML_SPACE = " \t\r\n\f"
 def _find_tag_end(text: str, start: int) -> int:
     """Return the index just after the closing '>' of the tag at 'start'.
 
-    Quote-aware: a '>' inside a quoted attribute value does not end the tag.
-    Linear; returns len(text) when the tag is unterminated.
+    Quote-aware: a quoted attribute value may hold a '>' without ending the
+    tag. A quote opens a value only where one may start - right after '='
+    with optional whitespace - because a quote inside an *unquoted* value
+    (``<p title=it's>``) is not a delimiter; treating it as one swallowed the
+    rest of the document and hid every later tag (#415 review). Linear;
+    returns len(text) when the tag is unterminated.
     """
     n = len(text)
     i = start + 1
@@ -1551,13 +1667,17 @@ def _find_tag_end(text: str, start: int) -> int:
         if c == ">":
             return i + 1
         if c in "\"'":
-            quote = c
-            i += 1
-            while i < n and text[i] != quote:
+            j = i - 1
+            while j > start and text[j] in _HTML_SPACE:
+                j -= 1
+            if j > start and text[j] == "=":
+                quote = c
                 i += 1
-            i += 1  # skip closing quote
-        else:
-            i += 1
+                while i < n and text[i] != quote:
+                    i += 1
+                i += 1  # skip closing quote
+                continue
+        i += 1
     return n
 
 
@@ -1617,6 +1737,12 @@ def _script_tag_is_jsonld(open_tag: str) -> bool:
             i += 1
         if i >= n or open_tag[i] == ">":
             return False
+        if open_tag[i] == "/":
+            # A self-closing slash is not part of an attribute name; without
+            # this the name scan below stops on the slash without moving, and
+            # the loop spins forever on `<script title=it's />`.
+            i += 1
+            continue
         name_start = i
         while i < n and open_tag[i] not in "=" + _HTML_SPACE + "/>":
             i += 1
@@ -1678,9 +1804,9 @@ def inspect_html(text: str) -> tuple[bool, bool, list[str], dict]:
     # data-ai* attributes. The optional separator group keeps the match to
     # the bare `data-ai` attribute or a `data-ai-*`/`data-ai_*` provenance name;
     # without it, `data-aid` / `data-airline` matched too (issue #395).
-    for m in re.finditer(r"\bdata-ai(?:[-_][\w-]*)?\s*=\s*[\"'][^\"']*[\"']", text, re.I):
+    for _, _, source in _iter_data_ai_attributes(text):
         has_ai = True
-        findings.append(f"attr: {m.group(0)[:80]}")
+        findings.append(f"attr: {source[:80]}")
 
     uri_c2pa, uri_ai, uri_findings = _inspect_embedded_data_uris(text)
     if uri_c2pa:
@@ -1730,7 +1856,7 @@ def clean_html(text: str) -> tuple[str, list[str]]:
     out, n = _drop_provenance_comments(out)
     if n:
         actions.append(f"drop AI provenance comment x{n}")
-    out2, n = re.subn(r"\sdata-ai(?:[-_][\w-]*)?\s*=\s*[\"'][^\"']*[\"']", "", out, flags=re.I)
+    out2, n = _drop_data_ai_attributes(out)
     if n:
         actions.append(f"drop data-ai* attributes x{n}")
         out = out2
