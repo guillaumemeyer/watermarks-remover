@@ -556,7 +556,7 @@ set -a; . ./.env; set +a; python3 service/scripts/rewrite_text.py /tmp/x.txt -o 
 | Var | Reaches | Purpose |
 | --- | --- | --- |
 | `WATERMARKS_SERVER_API_KEY` | `wr-core` (via compose `environment`) | Require `Authorization: Bearer <key>` on the HTTP API |
-| `WATERMARKS_GEMINI_*` | — | Removed Aug 2026: Google retired SynthID text watermarking on the API (see `vendor-notes.md`) |
+| `WATERMARKS_GEMINI_*` | — | Removed Aug 2026: Gemini API text remains SynthID-watermarked, but no vendor text-detection endpoint exists (see `vendor-notes.md`) |
 | `WATERMARKS_SYNTHID_SCORER_URL` | `wr-core` | Point core at the `wr-synthid-score` sidecar for SynthID image scoring (e.g. `http://wr-synthid-score:8766` under the heavy profile) |
 | `WATERMARKS_SYNTHID_SCORER_API_KEY` | `wr-core` + `wr-synthid-score` | Shared bearer key for the scorer sidecar (empty = no auth) |
 | `WATERMARKS_SYNTHID_TEXT_URL` | `wr-core` | Point core at the `wr-synthid-text` sidecar for SynthID text watermarking (e.g. `http://wr-synthid-text:8767` under the harness profile) |
@@ -807,8 +807,9 @@ attempt). The evaluator is chosen by priority:
 
 1. **MarkLLM** — same-config research detection, when `--markllm-scheme` is
    passed (with `--markllm-dir`). A vendor-detector slot is reserved above
-   MarkLLM for Google's SynthID-text detector, which Google retired on its API
-   in Aug 2026 — a future vendor endpoint can plug in there.
+   MarkLLM for Google's SynthID-text detector, which has no public endpoint
+   (the Aug 2026 correction confirms Gemini API text is watermarked, but
+   detection stays unavailable) — a future vendor endpoint can plug in there.
 2. **bigram-Jaccard lexical divergence** — when no detector is configured; no
    pass/fail verdict, so every attempt is generated and the most lexically
    diverged one is selected (the original behavior).
@@ -1044,7 +1045,7 @@ on the host instead. Model downloads still hit the HF hub on first run.
 | Channel | Claude | Gemini/SynthID | Mistral | OpenAI | Open-LLM |
 | --- | --- | --- | --- | --- | --- |
 | Unicode / edit-based text | Layer A | Layer A | Layer A | Layer A | Layer A |
-| **Statistical sampling text** | Layer B best-effort (Claude seam when Anthropic's detection API ships) | Layer B best-effort (+ MarkLLM same-config harness; Google retired the vendor detector Aug 2026) | Layer B best-effort; Mistral's detection API is a vendor oracle for Serverless/Private Cloud output (Keyrings/TextOrca, ≥ ~200 tokens) | Layer B if present | Layer B best-effort + optional MarkLLM harness |
+| **Statistical sampling text** | Layer B best-effort (Claude seam when Anthropic's detection API ships) | Layer B best-effort (+ MarkLLM same-config harness; API text is watermarked per Google's Aug 19, 2026 correction, but Google exposes no detector endpoint) | Layer B best-effort; Mistral's detection API is a vendor oracle for Serverless/Private Cloud output (Keyrings/TextOrca, ≥ ~200 tokens) | Layer B if present | Layer B best-effort + optional MarkLLM harness |
 | C2PA / file metadata | Yes (listed formats) | Yes when present | Yes when present (Vibe always-on; API/Studio opt-in) | Yes when present | Yes when present |
 | Pixel image marks | Out of scope | Optional SynthID score + CtrlRegen removal (external); optional MarkDiffusion same-scheme detect + DiffusionPurification removal (external) | Out of scope (image generation uses a third-party provider) | Out of scope | Optional CtrlRegen / MarkDiffusion removal (external) |
 | Training backdoors | Out of scope | Out of scope | Out of scope | Out of scope | Out of scope |
