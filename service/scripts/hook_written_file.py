@@ -126,15 +126,27 @@ def is_excluded(path: Path, patterns: list[str]) -> bool:
 
     Both the native and POSIX spellings are compared, so the same pattern works
     whether the user wrote it with `~`, forward slashes, or Windows separators.
+    A pattern whose `~user` prefix cannot be resolved is skipped instead of
+    aborting the whole list, and the backslash spelling is tried as a second
+    interpretation without rewriting the native one.
     """
     if not patterns:
         return False
     targets = {str(path), path.as_posix()}
     for raw in patterns:
-        expanded = Path(raw).expanduser()
-        for candidate in {str(expanded), expanded.as_posix()}:
-            if any(fnmatch.fnmatch(target, candidate) for target in targets):
-                return True
+        spellings = [raw]
+        alternate = raw.replace("\\", "/")
+        if alternate != raw:
+            spellings.append(alternate)
+        for spelling in spellings:
+            try:
+                expanded = Path(spelling).expanduser()
+            except RuntimeError:
+                # Unresolvable `~user`: no real path can match this spelling.
+                continue
+            for candidate in {str(expanded), expanded.as_posix()}:
+                if any(fnmatch.fnmatch(target, candidate) for target in targets):
+                    return True
     return False
 
 

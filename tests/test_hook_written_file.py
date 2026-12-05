@@ -170,6 +170,29 @@ def test_non_matching_exclude_still_reports_marks(marked_file):
     assert "U+200B" in result.stderr
 
 
+def test_unresolvable_tilde_user_pattern_is_skipped_not_fatal(marked_file):
+    # Path.expanduser() raises RuntimeError for an unknown ~user; that must not
+    # abort the list, or a later valid exclusion would never be compared.
+    patterns = f"~no-such-user-here-xyz/notes.md,{marked_file}"
+
+    result = run_hook(write_event(marked_file), "--exclude", patterns)
+
+    assert result.returncode == EXIT_QUIET
+    assert result.stderr == ""
+
+
+def test_backslash_pattern_matches_a_forward_slash_path(marked_file):
+    # The same glob may arrive with Windows separators even on POSIX hosts.
+    native = str(marked_file)
+    forwarded = native.replace(os.sep, "/")
+    pattern = forwarded.replace("/", "\\")
+
+    result = run_hook(write_event(marked_file), "--exclude", pattern)
+
+    assert result.returncode == EXIT_QUIET
+    assert result.stdout == ""
+
+
 # --------------------------------------------------------------------------
 # clean mode
 # --------------------------------------------------------------------------
