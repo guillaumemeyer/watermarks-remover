@@ -757,6 +757,50 @@ def test_docx_strip_all_metadata_clears_core_properties():
     assert "<cp:lastPrinted>2024-05-01T10:00:00Z</cp:lastPrinted>" in core
 
 
+def test_docx_strip_all_metadata_ignores_cdata_and_empty_elements():
+    """#420 review: a self-closing title or a CDATA `</name>` must not corrupt."""
+    buf = io.BytesIO()
+    core = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
+        "  <dc:title/>\n"
+        "  <cp:revision>7</cp:revision>\n"
+        "  <cp:contentStatus><![CDATA[</dc:title>]]></cp:contentStatus>\n"
+        "  <dc:language>en-US</dc:language>\n"
+        "</cp:coreProperties>"
+    )
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "[Content_Types].xml",
+            """<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+</Types>""",
+        )
+        zf.writestr(
+            "word/document.xml",
+            '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body></w:document>",
+        )
+        zf.writestr("docProps/core.xml", core)
+
+    cleaned, actions = clean_docx(buf.getvalue(), strip_all_metadata=True)
+
+    with zipfile.ZipFile(io.BytesIO(cleaned)) as zf:
+        result = zf.read("docProps/core.xml").decode()
+
+    # Siblings survive, every populated property is cleared, and the CDATA
+    # lookalike closing tag never truncates a later property block.
+    assert "<cp:revision></cp:revision>" in result or "<cp:revision/>" in result
+    assert "<cp:contentStatus></cp:contentStatus>" in result or "<cp:contentStatus/>" in result
+    assert "<dc:language></dc:language>" in result or "<dc:language/>" in result
+    assert any("docProps/core.xml field dc:language" in a for a in actions)
+    assert any("docProps/core.xml field cp:contentStatus" in a for a in actions)
+
+
 def test_docx_default_clean_keeps_core_properties():
     data = _make_docx_with_core_properties()
     cleaned, _ = clean_docx(data)

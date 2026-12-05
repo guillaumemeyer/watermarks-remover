@@ -586,6 +586,60 @@ def _iter_tag_blocks(text, open_re, close_re):
         last_end = cm.end()
 
 
+def _xml_cdata_spans(text):
+    """Return the (start, end) spans of every complete CDATA section."""
+    spans = []
+    marker = b"<![CDATA[" if isinstance(text, (bytes, bytearray)) else "<![CDATA["
+    end_marker = b"]]>" if isinstance(text, (bytes, bytearray)) else "]]>"
+    pos = 0
+    while True:
+        start = text.find(marker, pos)
+        if start == -1:
+            return spans
+        end = text.find(end_marker, start + len(marker))
+        if end == -1:
+            spans.append((start, len(text)))
+            return spans
+        spans.append((start, end + len(end_marker)))
+        pos = end + len(end_marker)
+
+
+def _iter_xml_tag_blocks(text, open_re, close_re):
+    """Yield XML block spans while ignoring empty elements and CDATA text.
+
+    The markup-shaped :func:`_iter_tag_blocks` helper pairs the first closing
+    tag after any opening tag. That corrupts XML property parts with a
+    self-closing element or a literal closing-tag string inside CDATA: the
+    empty element would swallow the following siblings, and a CDATA `</name>`
+    would end the block early (#420).
+    """
+    self_closing = b"/>" if isinstance(text, (bytes, bytearray)) else "/>"
+    cdata_spans = _xml_cdata_spans(text)
+    closes = []
+    span_index = 0
+    for cm in close_re.finditer(text):
+        start = cm.start()
+        while span_index < len(cdata_spans) and cdata_spans[span_index][1] <= start:
+            span_index += 1
+        if span_index < len(cdata_spans) and cdata_spans[span_index][0] <= start:
+            continue
+        closes.append(cm)
+    ci = 0
+    last_end = 0
+    for om in open_re.finditer(text):
+        if om.start() < last_end:
+            continue
+        if om.group(0).rstrip().endswith(self_closing):
+            continue
+        while ci < len(closes) and closes[ci].start() < om.end():
+            ci += 1
+        if ci >= len(closes):
+            return
+        cm = closes[ci]
+        yield om.start(), om.end(), cm.start(), cm.end()
+        last_end = cm.end()
+
+
 def _drop_tag_blocks(text, open_re, close_re):
     """Remove every open...close block. Return (text, count). Linear time."""
     out = []
@@ -2818,7 +2872,7 @@ def _scrub_ooxml_zip(
                     out = []
                     last = 0
                     n = 0
-                    for os_, oe, cs_, ce in _iter_tag_blocks(new, open_re, close_re):
+                    for os_, oe, cs_, ce in _iter_xml_tag_blocks(new, open_re, close_re):
                         out.append(new[last:os_])
                         out.append(new[os_:oe] + new[cs_:ce])
                         last = ce
