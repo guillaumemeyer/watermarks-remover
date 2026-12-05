@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import base64
 import http.client
+import io
 import json
 import re
 import struct
 import sys
 import threading
+import zipfile
 import zlib
 from pathlib import Path
 from types import SimpleNamespace
@@ -220,6 +222,61 @@ def test_clean_markdown_container(conn):
     cleaned = base64.b64decode(body["cleaned"]).decode("utf-8")
     assert "generator: Claude" not in cleaned
     assert body["report"]["format"] == "markdown"
+
+
+def _minimal_docx_with_title(title: str = "Quarterly notes") -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(
+            "[Content_Types].xml",
+            """<?xml version="1.0"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+</Types>""",
+        )
+        zf.writestr(
+            "word/document.xml",
+            '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body></w:document>',
+        )
+        zf.writestr(
+            "docProps/core.xml",
+            f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <dc:title>{title}</dc:title>
+  <dc:creator>Ghostwriter</dc:creator>
+</cp:coreProperties>""",
+        )
+    return buf.getvalue()
+
+
+def test_clean_docx_keeps_the_title_by_default(conn):
+    data = _minimal_docx_with_title()
+    status, body = _post(conn, "/clean", {"file": _b64(data), "name": "notes.docx"})
+    assert status == 200
+    assert body["kind"] == "container"
+    cleaned = base64.b64decode(body["cleaned"])
+    with zipfile.ZipFile(io.BytesIO(cleaned)) as zf:
+        core = zf.read("docProps/core.xml").decode()
+    assert "Quarterly notes" in core
+    assert "Ghostwriter" not in core
+
+
+def test_clean_docx_honors_strip_all_metadata(conn):
+    data = _minimal_docx_with_title()
+    status, body = _post(
+        conn,
+        "/clean",
+        {"file": _b64(data), "name": "notes.docx", "options": {"strip_all_metadata": True}},
+    )
+    assert status == 200
+    assert body["kind"] == "container"
+    cleaned = base64.b64decode(body["cleaned"])
+    with zipfile.ZipFile(io.BytesIO(cleaned)) as zf:
+        core = zf.read("docProps/core.xml").decode()
+    assert "Quarterly notes" not in core
+    assert any("scrub docProps/core.xml field dc:title" in a for a in body["report"]["actions"])
 
 
 def test_clean_av_honors_remove_pixel(conn, monkeypatch):
