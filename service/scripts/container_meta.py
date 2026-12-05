@@ -1515,23 +1515,46 @@ _META_CONTENT_VALUE_RE = re.compile(
 # the same quote rules as `_find_tag_end` and yields the attribute's own span.
 # Raw-text and RCDATA elements whose contents are not markup: a `<b'` or an
 # unterminated quote inside `<textarea>` must not be parsed as a tag and must
-# not swallow the elements that follow it.
+# not swallow the elements that follow it. HTML parsing also treats `<iframe>`,
+# `<noembed>` and `<noframes>` contents as raw text (#415 review).
 _RAW_TEXT_CLOSE_RES = {
     name: re.compile(rf"</{name}(?=[\s/>])", re.I)
-    for name in ("script", "style", "title", "textarea", "xmp")
+    for name in (
+        "script",
+        "style",
+        "title",
+        "textarea",
+        "xmp",
+        "iframe",
+        "noembed",
+        "noframes",
+    )
 }
 
 
-def _iter_opening_tag_spans(text: str) -> Iterator[tuple[int, int]]:
+def _iter_opening_tag_spans(text: str, *, xml: bool = False) -> Iterator[tuple[int, int]]:
     """Yield (start, end) for each opening tag, quote-aware and linear.
 
     Raw-text and RCDATA contents (``<script>``, ``<style>``, ``<title>``,
-    ``<textarea>``, ``<xmp>``) are skipped through their closing tag, so a
-    tag-like string inside them is never reported as an element.
+    ``<textarea>``, ``<xmp>``, ``<iframe>``, ``<noembed>``, ``<noframes>``) are
+    skipped through their closing tag, so a tag-like string inside them is never
+    reported as an element. Comments are skipped whole, so a tag-like string in
+    a comment cannot swallow the document.
+
+    In XML syntax (``xml=True``, used for EPUB XHTML members) a self-closing
+    tag such as ``<script src="app.js" />`` is an empty element and does not
+    open a raw-text run (#415 review).
     """
     n = len(text)
     i = text.find("<")
     while i >= 0:
+        if text.startswith("<!--", i):
+            close = text.find("-->", i + 4)
+            i = close + 3 if close != -1 else n
+            if i >= n:
+                return
+            i = text.find("<", i)
+            continue
         j = i + 1
         if j < n and (text[j].isalpha() or text[j] in "_:"):
             end = _find_tag_end(text, i)
@@ -1539,6 +1562,9 @@ def _iter_opening_tag_spans(text: str) -> Iterator[tuple[int, int]]:
             k = j
             while k < end and text[k] not in _HTML_SPACE + "/>":
                 k += 1
+            if xml and text[i:end].rstrip().endswith("/>"):
+                i = text.find("<", end)
+                continue
             close_re = _RAW_TEXT_CLOSE_RES.get(text[j:k].lower())
             if close_re is not None:
                 close = close_re.search(text, end)
@@ -1555,15 +1581,16 @@ def _is_data_ai_attribute(name: str) -> bool:
     return lower == "data-ai" or lower.startswith(("data-ai-", "data-ai_"))
 
 
-def _iter_data_ai_attributes(text: str) -> Iterator[tuple[int, int, str]]:
+def _iter_data_ai_attributes(text: str, *, xml: bool = False) -> Iterator[tuple[int, int, str]]:
     """Yield (start, end, source) for each `data-ai*` attribute in an opening tag.
 
     *start*/*end* bound the attribute name through the end of its value. The
     walk is per tag: a `data-ai=` substring inside another attribute's value is
     skipped with that value, so removal can never consume body text or the rest
-    of the tag.
+    of the tag. Only a fully quoted value is yielded: an unclosed quote leaves
+    the input untouched instead of swallowing the rest of the document.
     """
-    for tag_start, tag_end in _iter_opening_tag_spans(text):
+    for tag_start, tag_end in _iter_opening_tag_spans(text, xml=xml):
         tag = text[tag_start:tag_end]
         n = len(tag)
         i = 1
@@ -1582,6 +1609,7 @@ def _iter_data_ai_attributes(text: str) -> Iterator[tuple[int, int, str]]:
                 i += 1
             has_value = i < n and tag[i] == "="
             attr_end = name_end
+            value_closed = True
             if has_value:
                 i += 1
                 while i < n and tag[i] in _HTML_SPACE:
@@ -1593,22 +1621,24 @@ def _iter_data_ai_attributes(text: str) -> Iterator[tuple[int, int, str]]:
                         i += 1
                     if i < n:
                         i += 1
+                    else:
+                        value_closed = False
                 else:
                     while i < n and tag[i] not in _HTML_SPACE + ">":
                         i += 1
                 attr_end = i
-            if has_value and _is_data_ai_attribute(tag[name_start:name_end]):
+            if has_value and value_closed and _is_data_ai_attribute(tag[name_start:name_end]):
                 start = tag_start + name_start
                 end = tag_start + attr_end
                 yield start, end, text[start:end]
 
 
-def _drop_data_ai_attributes(text: str) -> tuple[str, int]:
+def _drop_data_ai_attributes(text: str, *, xml: bool = False) -> tuple[str, int]:
     """Remove every `data-ai*` attribute from opening tags, with its leading space."""
     out: list[str] = []
     last = 0
     count = 0
-    for attr_start, end, _ in _iter_data_ai_attributes(text):
+    for attr_start, end, _ in _iter_data_ai_attributes(text, xml=xml):
         start = attr_start
         while start > last and text[start - 1] in _HTML_SPACE:
             start -= 1
@@ -1772,7 +1802,7 @@ def _script_tag_is_jsonld(open_tag: str) -> bool:
     return False
 
 
-def inspect_html(text: str) -> tuple[bool, bool, list[str], dict]:
+def inspect_html(text: str, *, xml: bool = False) -> tuple[bool, bool, list[str], dict]:
     findings: list[str] = []
     has_ai = False
     has_c2pa = False
@@ -1804,7 +1834,7 @@ def inspect_html(text: str) -> tuple[bool, bool, list[str], dict]:
     # data-ai* attributes. The optional separator group keeps the match to
     # the bare `data-ai` attribute or a `data-ai-*`/`data-ai_*` provenance name;
     # without it, `data-aid` / `data-airline` matched too (issue #395).
-    for _, _, source in _iter_data_ai_attributes(text):
+    for _, _, source in _iter_data_ai_attributes(text, xml=xml):
         has_ai = True
         findings.append(f"attr: {source[:80]}")
 
@@ -1818,7 +1848,7 @@ def inspect_html(text: str) -> tuple[bool, bool, list[str], dict]:
     return has_c2pa, has_ai, findings, {}
 
 
-def clean_html(text: str) -> tuple[str, list[str]]:
+def clean_html(text: str, *, xml: bool = False) -> tuple[str, list[str]]:
     actions: list[str] = []
 
     def _meta_sub(m: re.Match[str]) -> str:
@@ -1856,7 +1886,7 @@ def clean_html(text: str) -> tuple[str, list[str]]:
     out, n = _drop_provenance_comments(out)
     if n:
         actions.append(f"drop AI provenance comment x{n}")
-    out2, n = _drop_data_ai_attributes(out)
+    out2, n = _drop_data_ai_attributes(out, xml=xml)
     if n:
         actions.append(f"drop data-ai* attributes x{n}")
         out = out2
@@ -3234,7 +3264,7 @@ def inspect_epub(data: bytes) -> tuple[bool, bool, list[str], dict]:
                 raw = _read_zip_member(zf, info, budget)
                 if name.lower().endswith((".xhtml", ".html", ".htm")):
                     text = raw.decode("utf-8", errors="surrogateescape")
-                    c2, ai, sub, _ = inspect_html(text)
+                    c2, ai, sub, _ = inspect_html(text, xml=True)
                     if c2:
                         has_c2pa = True
                     if ai:
@@ -3414,7 +3444,7 @@ def clean_epub(
             # 2. XHTML content: strip AI meta/JSON-LD, then Layer A
             if low.endswith((".xhtml", ".html", ".htm")):
                 text = raw.decode("utf-8", errors="surrogateescape")
-                text, sub_actions = clean_html(text)
+                text, sub_actions = clean_html(text, xml=True)
                 if sub_actions and sub_actions != ["no HTML AI meta removed"]:
                     actions.append(f"{name}: {', '.join(sub_actions[:2])}")
                 if also_layer_a_text:
