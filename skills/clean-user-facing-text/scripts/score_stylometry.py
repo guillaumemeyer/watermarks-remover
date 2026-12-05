@@ -146,7 +146,10 @@ AI_PHRASE_PATTERNS: tuple[tuple[str, str, float], ...] = (
 # replaces cut every abbreviation and decimal in half, and the fragments were
 # what burstiness measured (#417).
 RE_SENTENCE_GAP = re.compile(r"(?<=[.!?])\s+|\n+")
-_SENTENCE_OPENERS = "\"'([{"
+# Straight quotes plus the curly / guillemet openers a typeset document uses.
+# A paragraph that resumes after a period with “Élodie” or «Журнал» was merged
+# into the previous sentence when only the ASCII quotes were listed.
+_SENTENCE_OPENERS = "\"'([{\u2018\u201c\u00ab\u2039\u201e\u201a\u300c\u300e\u3010"
 RE_WORDS = re.compile(r"\b[\w'-]+\b", re.UNICODE)
 
 

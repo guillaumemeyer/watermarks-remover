@@ -102,3 +102,16 @@ def test_accented_lowercase_opener_stays_in_its_sentence():
 
 def test_a_digit_after_the_gap_still_splits():
     assert extract_sentences("Ends here. 2 remain.") == ["Ends here.", "2 remain."]
+
+
+def test_typographic_quote_opener_splits():
+    assert extract_sentences("The test passed. \u201c\u00c9lodie approved the result.\u201d") == [
+        "The test passed.",
+        "\u201c\u00c9lodie approved the result.\u201d",
+    ]
+    assert extract_sentences(
+        "Done. \u00ab\u0416\u0443\u0440\u043d\u0430\u043b \u0437\u0430\u043a\u0440\u044b\u0442.\u00bb"
+    ) == [
+        "Done.",
+        "\u00ab\u0416\u0443\u0440\u043d\u0430\u043b \u0437\u0430\u043a\u0440\u044b\u0442.\u00bb",
+    ]
