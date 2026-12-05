@@ -61,3 +61,41 @@ def test_lookalike_attributes_are_untouched():
     _, has_ai, findings, _ = inspect_html(html)
     assert has_ai is False
     assert findings == []
+
+
+def test_value_containing_a_line_feed_is_dropped_whole():
+    # The attribute walk follows the quoted value across a line break; a
+    # document-scanning regex without re.S reported nothing here.
+    html = '<div class="wrap" data-ai-summary="first line\nsecond line">text</div>'
+    out, actions = clean_html(html)
+    assert out == '<div class="wrap">text</div>'
+    assert actions == ["drop data-ai* attributes x1"]
+    _, has_ai, findings, _ = inspect_html(html)
+    assert has_ai is True
+    assert findings == ['attr: data-ai-summary="first line\nsecond line"']
+
+
+def test_value_containing_a_greater_than_sign_is_dropped_whole():
+    html = '<div data-ai-note="a > b">text</div>'
+    out, actions = clean_html(html)
+    assert out == "<div>text</div>"
+    assert actions == ["drop data-ai* attributes x1"]
+
+
+def test_data_ai_text_inside_another_attribute_value_is_not_an_attribute():
+    # From the review: removing from the document scan deleted the paragraph
+    # and the tags between the fake attribute and its closing quote.
+    html = '<div title=\' data-ai="example\'>Keep this paragraph.</div><p title="note">Tail</p>'
+    out, actions = clean_html(html)
+    assert out == html
+    assert actions == ["no HTML AI meta removed"]
+    _, has_ai, findings, _ = inspect_html(html)
+    assert has_ai is False
+    assert findings == []
+
+
+def test_a_real_attribute_after_a_fake_one_inside_a_value_is_removed_alone():
+    html = '<div title="x data-ai=\'y\' z" data-ai-model="gpt">body</div><p>Tail</p>'
+    out, actions = clean_html(html)
+    assert out == "<div title=\"x data-ai='y' z\">body</div><p>Tail</p>"
+    assert actions == ["drop data-ai* attributes x1"]
