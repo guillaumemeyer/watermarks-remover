@@ -139,6 +139,56 @@ def test_html_data_ai_metadata_attributes_still_stripped(attr):
     assert attr.split("=")[0] not in cleaned
 
 
+def test_html_data_ai_raw_text_elements_are_skipped():
+    # #415 review: iframe/noembed/noframes contents are raw text; an unbalanced
+    # quote inside them must not make the scanner miss a later data-ai attr.
+    html = (
+        '<iframe><img src="</iframe><div data-ai-model="gpt">Body</div>'
+    )
+    _c2pa, has_ai, findings, _ = inspect_html(html)
+    assert has_ai, findings
+    cleaned, _actions = clean_html(html)
+    assert "data-ai-model" not in cleaned
+    assert "<div>Body</div>" in cleaned
+
+    for name in ("noembed", "noframes"):
+        html = f'<{name}><b data-ai="x"></{name}><p data-ai-model="gpt">Keep</p>'
+        assert inspect_html(html)[1]
+        assert "data-ai-model" not in clean_html(html)[0]
+
+
+def test_html_comment_before_real_tag_does_not_swallow_document():
+    # #415 review: a tag-like string inside a comment must not open a raw-text
+    # run that consumes the rest of the file.
+    html = '<!-- <textarea> --><div data-ai="x">Keep</div>'
+    _c2pa, has_ai, findings, _ = inspect_html(html)
+    assert has_ai, findings
+    cleaned, _actions = clean_html(html)
+    assert "<div>Keep</div>" in cleaned
+
+
+def test_html_unclosed_data_ai_quote_leaves_document_untouched():
+    # #415 review: an unterminated quote must not delete the rest of the page.
+    html = '<div data-ai="x>body</div><p>Keep</p>'
+    _c2pa, has_ai, _findings, _ = inspect_html(html)
+    assert not has_ai
+    cleaned, actions = clean_html(html)
+    assert cleaned == html
+    assert "no HTML AI meta removed" in actions
+
+
+def test_xhtml_self_closing_script_does_not_skip_siblings():
+    # #415 review: in XHTML `<script ... />` is an empty element, not a
+    # raw-text opener; the paragraph that follows must still be scanned.
+    html = '<script src="app.js" /><p data-ai="x">Keep</p>'
+    assert inspect_html(html, xml=True)[1]
+    cleaned, _actions = clean_html(html, xml=True)
+    assert "<p>Keep</p>" in cleaned
+
+    # HTML syntax keeps treating <script> as raw text until </script>.
+    assert not inspect_html(html)[1]
+
+
 def test_html_cms_generator_not_ai():
     html = '<meta name="generator" content="WordPress 6.0">'
     has_c2pa, has_ai, findings, _ = inspect_html(html)
