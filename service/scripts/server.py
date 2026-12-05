@@ -1282,12 +1282,20 @@ def _clean_payload(data: bytes, name: str, options: dict[str, Any]) -> dict[str,
             report: dict[str, Any] = {"kind": "text", "stats": stats, "length": len(cleaned)}
             report["layer_b"] = layer_b
             if not layer_b_enabled:
+                if detect_before and detect_after:
+                    stages = (
+                        "the before reading measures the original input and the "
+                        "after reading measures the Layer A output"
+                    )
+                elif detect_before:
+                    stages = "the before reading measures the original input"
+                else:
+                    stages = "the after reading measures the Layer A output"
                 detected = detect_before or detect_after
                 if detected:
                     report["note"] = (
                         "Layer A only: options.layer_b was false, so the text was "
-                        "not rewritten by Layer B; the detector readings above "
-                        "measure the Layer A output."
+                        f"not rewritten by Layer B; {stages}."
                     )
                 else:
                     report["note"] = (

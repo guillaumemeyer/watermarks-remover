@@ -226,7 +226,9 @@ configured (the `mlm` step needs `transformers` + `roberta-large`; LLM steps
 need the `WATERMARKS_REWRITE_*` config). When no rewrite backend is available
 (or the text must not be sent to a model), pass `"options": {"layer_b": false}`
 to run Layer A only; the report says `layer_b: null` and carries a note that
-statistical marks were not measured. Markdown/HTML and other containers
+Layer B did not rewrite the text. With `detect_before`/`detect_after` enabled,
+the note names the stage each reading measures (original input for before,
+Layer A output for after) instead of saying statistical marks were not measured. Markdown/HTML and other containers
 (`.md`, `.html`, `.tex`, `.pdf`, `.docx`, …) are cleaned as containers (metadata +
 Layer A) and do **not** run the Layer B rewrite in `/clean`; apply Layer B to
 their prose by extracting the text and passing it to `/clean` as text, or by
