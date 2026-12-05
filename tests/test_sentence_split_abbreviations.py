@@ -70,3 +70,35 @@ def test_report_sentence_count_matches_the_split():
     report = score_text_stylometry(ABBREVIATED)
     assert len(extract_sentences(ABBREVIATED)) == 5
     assert report.sentence_count == 5
+
+
+# --------------------------------------------------------------------------
+# The guard must read "uppercase" with `str.isupper()`, not the ASCII range.
+# An ASCII-only lookahead merged "The test passed. Élodie approved." into one
+# sentence, so a French or Cyrillic paragraph produced sentence_count=1 and
+# burstiness came back unavailable instead of measured.
+# --------------------------------------------------------------------------
+
+
+def test_latin_uppercase_opener_splits():
+    assert extract_sentences("The test passed. Élodie approved the result.") == [
+        "The test passed.",
+        "Élodie approved the result.",
+    ]
+
+
+def test_cyrillic_uppercase_opener_splits():
+    assert extract_sentences("Тест прошёл. Журнал закрыт.") == [
+        "Тест прошёл.",
+        "Журнал закрыт.",
+    ]
+
+
+def test_accented_lowercase_opener_stays_in_its_sentence():
+    assert extract_sentences("Le test est passé. également valable.") == [
+        "Le test est passé. également valable."
+    ]
+
+
+def test_a_digit_after_the_gap_still_splits():
+    assert extract_sentences("Ends here. 2 remain.") == ["Ends here.", "2 remain."]
