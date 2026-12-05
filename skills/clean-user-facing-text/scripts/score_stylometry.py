@@ -138,11 +138,15 @@ AI_PHRASE_PATTERNS: tuple[tuple[str, str, float], ...] = (
     ),
 )
 
-# Split on a terminator only when the next character opens a new sentence, so
-# "U.S.", "2.0" and "e.g." stay inside their own sentence. The unguarded
-# ``(?<=[.!?])\s+`` this replaces cut every abbreviation and decimal in half,
-# and the fragments were what burstiness measured (#417).
-RE_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(\[])|\n+")
+# Candidate gap after a terminator. Whether a gap is a real boundary is decided
+# in `split_sentences`, where the next character can be tested with
+# `str.isupper()`: an ASCII-only lookahead here rejected "Élodie" and merged
+# "The test passed. Élodie approved." into one sentence, which made burstiness
+# unavailable instead of measured. The unguarded ``(?<=[.!?])\s+`` this
+# replaces cut every abbreviation and decimal in half, and the fragments were
+# what burstiness measured (#417).
+RE_SENTENCE_GAP = re.compile(r"(?<=[.!?])\s+|\n+")
+_SENTENCE_OPENERS = "\"'([{"
 RE_WORDS = re.compile(r"\b[\w'-]+\b", re.UNICODE)
 
 
@@ -201,6 +205,23 @@ class StylometryReport:
         }
 
 
+def _opens_a_sentence(text: str, index: int) -> bool:
+    """True when *index* starts a new sentence, testing the first visible char.
+
+    `str.isupper()` is Unicode-aware, so "Élodie" and "Журнал" split while
+    "e.g. foo" and "2.0 bar" stay whole: the character after the gap decides,
+    not the ASCII range of the lookahead.
+    """
+    if index >= len(text):
+        return True
+    while index < len(text) and text[index].isspace():
+        index += 1
+    if index >= len(text):
+        return True
+    ch = text[index]
+    return ch.isupper() or ch.isdigit() or ch in _SENTENCE_OPENERS
+
+
 def extract_sentences(text: str) -> list[str]:
     """Split text into sentences while ignoring blank lines and code block markers."""
     clean_lines = []
@@ -218,7 +239,15 @@ def extract_sentences(text: str) -> list[str]:
     if not raw_text.strip():
         return []
 
-    chunks = RE_SENTENCE_SPLIT.split(raw_text)
+    chunks = []
+    start = 0
+    for gap in RE_SENTENCE_GAP.finditer(raw_text):
+        # A line break is a hard boundary (the old pattern split on `\n+` too);
+        # a run of spaces is one only when the next character opens a sentence.
+        if "\n" in gap.group(0) or _opens_a_sentence(raw_text, gap.end()):
+            chunks.append(raw_text[start : gap.start()])
+            start = gap.end()
+    chunks.append(raw_text[start:])
     sentences = [s.strip() for s in chunks if s.strip()]
     return sentences
 
