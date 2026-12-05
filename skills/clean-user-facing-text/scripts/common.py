@@ -289,15 +289,18 @@ def safe_write_bytes(path: str | Path, data: bytes) -> None:
         raise OSError(f"refusing to write through symlink: {dest}")
     fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=str(parent))
     try:
-        # mkstemp creates 0600; restore the destination's own mode so a file
-        # rewritten in place keeps its bits, and fall back to the umask default
-        # for a file this call creates. Windows has no fchmod and no POSIX mode
-        # bits to restore, so the call is skipped there.
-        if hasattr(os, "fchmod"):
-            os.fchmod(fd, _replacement_mode(dest))
         with os.fdopen(fd, "wb") as f:
             f.write(data)
             f.flush()
+            # mkstemp creates 0600; restore the destination's own mode after the
+            # write so a file rewritten in place keeps its bits. fchmod acts on
+            # the descriptor, so the pathname cannot be swapped for a symlink
+            # between creation and the mode change, and setting it after the
+            # write also avoids the kernel clearing set-user-ID / set-group-ID
+            # bits on a modified file. Windows has no fchmod and no POSIX mode
+            # bits to restore, so the call is skipped there.
+            if hasattr(os, "fchmod"):
+                os.fchmod(f.fileno(), _replacement_mode(dest))
             os.fsync(f.fileno())
         os.replace(tmp_name, dest)
     except BaseException:
@@ -388,11 +391,18 @@ def backup_path(src: Path) -> tuple[Path, bool]:
         with os.fdopen(fd, "wb") as f:
             f.write(src.read_bytes())
             f.flush()
+            # The open() mode is filtered through the umask, so a 0755 source
+            # under umask 022 would land as 0755 only by luck and a 0700 one
+            # never would. fchmod sets the exact bits on the descriptor O_EXCL
+            # created, so a symlink swapped in at the pathname afterwards is
+            # not followed, and it runs after the write so set-user-ID /
+            # set-group-ID bits are set on the final content. A platform
+            # without fchmod falls back to the pathname chmod.
+            if hasattr(os, "fchmod"):
+                os.fchmod(f.fileno(), mode)
+            else:
+                os.chmod(bak, mode)
             os.fsync(f.fileno())
-        # The open() mode is filtered through the umask, so a 0755 source under
-        # umask 022 would land as 0755 only by luck and a 0700 one never would.
-        # chmod sets the bits exactly, so the pristine copy matches the original.
-        os.chmod(bak, mode)
     except OSError as e:
         with contextlib.suppress(OSError):
             os.unlink(bak)
