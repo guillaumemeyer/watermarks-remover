@@ -273,6 +273,30 @@ def _replacement_mode(dest: Path) -> int:
         return _default_file_mode()
 
 
+def _safe_replacement_mode(dest: Path, fd: int) -> int:
+    """Replacement mode with privilege bits the new owner must not inherit.
+
+    The replacement file is created by this process, so its uid/gid need not
+    match the destination's. Restoring set-user-ID / set-group-ID would hand
+    the cleaner's identity an elevated executable, and restoring group write or
+    execute would grant those bits to a group that lacked them on the original
+    file (#436 review). Ordinary 0755 / 0700 bits are preserved; only the
+    mismatched privilege bits are cleared. Platforms without real uid/gid
+    (Windows) report 0 for both, so nothing is cleared there.
+    """
+    mode = _replacement_mode(dest)
+    try:
+        new = os.fstat(fd)
+        old = os.stat(dest)
+    except OSError:
+        return mode
+    if new.st_uid != old.st_uid:
+        mode &= ~(stat.S_ISUID | stat.S_ISGID)
+    if new.st_gid != old.st_gid:
+        mode &= ~(stat.S_IWGRP | stat.S_IXGRP)
+    return mode
+
+
 def safe_write_bytes(path: str | Path, data: bytes) -> None:
     """Atomically write bytes to *path* without following symlinks.
 
@@ -300,7 +324,7 @@ def safe_write_bytes(path: str | Path, data: bytes) -> None:
             # bits on a modified file. Windows has no fchmod and no POSIX mode
             # bits to restore, so the call is skipped there.
             if hasattr(os, "fchmod"):
-                os.fchmod(f.fileno(), _replacement_mode(dest))
+                os.fchmod(f.fileno(), _safe_replacement_mode(dest, f.fileno()))
             os.fsync(f.fileno())
         os.replace(tmp_name, dest)
     except BaseException:
@@ -399,9 +423,17 @@ def backup_path(src: Path) -> tuple[Path, bool]:
             # set-group-ID bits are set on the final content. A platform
             # without fchmod falls back to the pathname chmod.
             if hasattr(os, "fchmod"):
-                os.fchmod(f.fileno(), mode)
+                os.fchmod(f.fileno(), _safe_replacement_mode(src, f.fileno()))
             else:
-                os.chmod(bak, mode)
+                try:
+                    backup_stat = os.stat(src)
+                except OSError:
+                    pass
+                else:
+                    if backup_stat.st_uid == os.stat(bak).st_uid:
+                        os.chmod(bak, mode)
+                    else:
+                        os.chmod(bak, mode & ~(stat.S_ISUID | stat.S_ISGID))
             os.fsync(f.fileno())
     except OSError as e:
         with contextlib.suppress(OSError):

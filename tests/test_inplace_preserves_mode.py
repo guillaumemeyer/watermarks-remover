@@ -25,9 +25,50 @@ SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "service" / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import common as common_module
-from common import _default_file_mode, _replacement_mode, safe_write_bytes
+from common import _default_file_mode, _replacement_mode, _safe_replacement_mode, safe_write_bytes
 
 posix_only = pytest.mark.skipif(not hasattr(os, "fchmod"), reason="POSIX mode bits only")
+
+
+def _fake_stat(uid: int, gid: int):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(st_uid=uid, st_gid=gid, st_mode=stat.S_IFREG | 0o644, st_size=0)
+
+
+def test_safe_replacement_mode_clears_set_id_when_the_owner_differs(tmp_path: Path):
+    # #436 review: the replacement is created by this process. Restoring
+    # set-user-ID for a source owned by another user would hand the cleaner's
+    # identity an elevated executable.
+    target = tmp_path / "shared.sh"
+    target.write_bytes(b"x")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(common_module, "_replacement_mode", lambda dest: 0o6755)
+        mp.setattr(os, "fstat", lambda fd: _fake_stat(1000, 1000))
+        mp.setattr(os, "stat", lambda p, **kw: _fake_stat(0, 1000))
+        assert _safe_replacement_mode(target, 0) == 0o755
+
+
+def test_safe_replacement_mode_clears_group_bits_when_the_group_differs(tmp_path: Path):
+    # #436 review: os.replace gives the new file its own group; a preserved
+    # group-write/execute bit must not leak to a group that lacked it.
+    target = tmp_path / "shared.txt"
+    target.write_bytes(b"x")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(common_module, "_replacement_mode", lambda dest: 0o775)
+        mp.setattr(os, "fstat", lambda fd: _fake_stat(1000, 1001))
+        mp.setattr(os, "stat", lambda p, **kw: _fake_stat(1000, 1000))
+        assert _safe_replacement_mode(target, 0) == 0o745
+
+
+def test_safe_replacement_mode_keeps_all_bits_for_the_same_owner_and_group(tmp_path: Path):
+    target = tmp_path / "mine.sh"
+    target.write_bytes(b"x")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(common_module, "_replacement_mode", lambda dest: 0o6755)
+        mp.setattr(os, "fstat", lambda fd: _fake_stat(1000, 1000))
+        mp.setattr(os, "stat", lambda p, **kw: _fake_stat(1000, 1000))
+        assert _safe_replacement_mode(target, 0) == 0o6755
 
 
 def test_replacement_mode_uses_the_destination_bits(tmp_path: Path):
