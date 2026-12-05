@@ -4,7 +4,7 @@ description: >
   Remove multi-vendor AI provenance marks: invisible Unicode (Layer A), statistical
   text watermarks via rewrite (Layer B, always offer), and C2PA/EXIF/XMP/container
   metadata on PNG/JPEG/WebP/SVG/PDF/DOCX/ODT/HTML/MD/TEX. Covers Claude, Gemini/SynthID-class,
-  OpenAI provenance, and open-LLM sampling marks. Use when the user asks to strip
+  Mistral/Keyrings, OpenAI provenance, and open-LLM sampling marks. Use when the user asks to strip
   watermarks, remove C2PA/Content Credentials, clean AI metadata, remove invisible
   Unicode, anti-detect clean AI output, or runs /remove-ai-marks (aliases:
   /remove-claude-marks).
@@ -17,7 +17,7 @@ Multi-vendor anti-detection hygiene for **text** (Unicode + statistical rewrite)
 Read if needed:
 
 - `references/mark-classes.md` — Unicode / sampling / C2PA / containers
-- `references/vendor-notes.md` — Claude, Gemini/SynthID, OpenAI, open-LLM
+- `references/vendor-notes.md` — Claude, Gemini/SynthID, Mistral, OpenAI, open-LLM
 - `references/removal-matrix.md` — which layer when
 - `references/ethics.md` — intended use
 - `references/how-claude-marks.md` — Anthropic-specific detail
@@ -183,7 +183,10 @@ Or fold detection into the clean: `/clean` with
 `text_detectors.before/after` (text) or `synthid_before/synthid_after`
 (images) in the report. MarkLLM is same-config-only research; Claude's
 detector is not public yet. (Google retired its SynthID-text detector on
-the API in Aug 2026 — see `references/vendor-notes.md`.)
+the API in Aug 2026 — see `references/vendor-notes.md`.) Mistral's own
+detection API (`POST /v1/watermarking/detect`, API key required) is a
+vendor oracle for Mistral Serverless/Private Cloud output, but it is
+external: `/detect` never calls it.
 
 ### 3. Deterministic clean (always for matching inputs)
 
@@ -333,7 +336,7 @@ Always state:
 ## Limitations
 
 - Layer A does **not** remove token-sampling watermarks.
-- Layer B cannot be gold-verified without vendor detectors / keys. Optional MarkLLM/MarkDiffusion harnesses (service `harness` containers) verify a specific scheme config before/after, but same-config-only and not a vendor-detector oracle.
+- Layer B cannot be gold-verified without vendor detectors / keys. Mistral's detection API is a vendor oracle for Mistral Serverless/Private Cloud output; elsewhere, optional MarkLLM/MarkDiffusion harnesses (service `harness` containers) verify a specific scheme config before/after, but same-config-only and not a vendor-detector oracle.
 - PDF strip is best-effort without `exiftool`, and incomplete without `qpdf` server-side.
 - PDF metadata carried *inside* an embedded image (scan, Photoshop export) needs
   `ghostscript` server-side as well — check `/capabilities`. The default
