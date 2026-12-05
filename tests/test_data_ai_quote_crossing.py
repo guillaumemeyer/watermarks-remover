@@ -99,3 +99,23 @@ def test_a_real_attribute_after_a_fake_one_inside_a_value_is_removed_alone():
     out, actions = clean_html(html)
     assert out == "<div title=\"x data-ai='y' z\">body</div><p>Tail</p>"
     assert actions == ["drop data-ai* attributes x1"]
+
+
+def test_an_apostrophe_in_an_unquoted_value_does_not_hide_later_tags():
+    # The tag-end scanner used to read the apostrophe in `title=it's` as an
+    # opening quote and run to EOF, so the data-ai attribute after it was
+    # invisible to both inspection and cleaning.
+    html = '<p title=it\'s>Intro</p><div data-ai-model="gpt">Keep</div>'
+    out, actions = clean_html(html)
+    assert out == "<p title=it's>Intro</p><div>Keep</div>"
+    assert actions == ["drop data-ai* attributes x1"]
+    _, has_ai, findings, _ = inspect_html(html)
+    assert has_ai is True
+    assert findings == ['attr: data-ai-model="gpt"']
+
+
+def test_a_greater_than_inside_a_quoted_value_does_not_end_the_tag():
+    html = '<div data-ai-note="a > b" class="x">text</div><p>Tail</p>'
+    out, actions = clean_html(html)
+    assert out == '<div class="x">text</div><p>Tail</p>'
+    assert actions == ["drop data-ai* attributes x1"]

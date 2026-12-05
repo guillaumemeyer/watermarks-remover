@@ -1631,8 +1631,12 @@ _HTML_SPACE = " \t\r\n\f"
 def _find_tag_end(text: str, start: int) -> int:
     """Return the index just after the closing '>' of the tag at 'start'.
 
-    Quote-aware: a '>' inside a quoted attribute value does not end the tag.
-    Linear; returns len(text) when the tag is unterminated.
+    Quote-aware: a quoted attribute value may hold a '>' without ending the
+    tag. A quote opens a value only where one may start - right after '='
+    with optional whitespace - because a quote inside an *unquoted* value
+    (``<p title=it's>``) is not a delimiter; treating it as one swallowed the
+    rest of the document and hid every later tag (#415 review). Linear;
+    returns len(text) when the tag is unterminated.
     """
     n = len(text)
     i = start + 1
@@ -1641,13 +1645,17 @@ def _find_tag_end(text: str, start: int) -> int:
         if c == ">":
             return i + 1
         if c in "\"'":
-            quote = c
-            i += 1
-            while i < n and text[i] != quote:
+            j = i - 1
+            while j > start and text[j] in _HTML_SPACE:
+                j -= 1
+            if j > start and text[j] == "=":
+                quote = c
                 i += 1
-            i += 1  # skip closing quote
-        else:
-            i += 1
+                while i < n and text[i] != quote:
+                    i += 1
+                i += 1  # skip closing quote
+                continue
+        i += 1
     return n
 
 
