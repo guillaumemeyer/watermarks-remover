@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from av_meta import inspect_av
-from common import CONFIDENCE_LEVELS, classify_finding_confidence, split_utf8_bom
+from common import CONFIDENCE_LEVELS, classify_finding_confidence
 from container_meta import inspect_container
 from format_dispatch import classify
 from image_meta import inspect_image
@@ -48,7 +48,9 @@ def scan_file(
         try:
             # A leading UTF-8 BOM is an encoding signature, not content, so it
             # must not be scanned as a zero-width carrier (#442).
-            text = split_utf8_bom(path.read_bytes())[1].decode("utf-8", errors="surrogateescape")
+            text = path.read_text(encoding="utf-8", errors="surrogateescape")
+            if text.startswith("\ufeff"):
+                text = text[1:]
         except OSError:
             # A file that could not be read is a FAILED SCAN, not a clean one:
             # the old swallowed-error item carried no confidence key, so
@@ -130,7 +132,9 @@ def scan_file(
 
     if check_stylometry and report.format in ("html", "markdown"):
         try:
-            text = split_utf8_bom(path.read_bytes())[1].decode("utf-8", errors="surrogateescape")
+            text = path.read_text(encoding="utf-8", errors="surrogateescape")
+            if text.startswith("\ufeff"):
+                text = text[1:]
         except OSError:
             text = ""
         if text:
