@@ -79,10 +79,13 @@ Source: [How Claude marks AI-generated content](https://support.claude.com/en/ar
   (vLLM-Omni, SGLang) ship their own schemes.
 - **Removal mapping:** Layer B rewrite (paraphrase / back-translation /
   structural) is the attack on the watermark; the container cleaners remove the
-  C2PA layer. Text under ~200 tokens and lightly edited text carry too little
-  signal to detect reliably, so a clean can "pass" without the mark actually
-  being gone. Use Mistral's detector before/after to measure, and report it as
-  a vendor oracle only for Mistral Serverless/Private Cloud output.
+  C2PA layer where their prerequisites are met. For PDF, a strip without `qpdf`
+  can leave the original metadata bytes recoverable — check the cleaning report
+  for what was actually removed. Short text (< ~200 tokens) is hard to detect
+  reliably, and edits can dilute the signal, but detection can still succeed;
+  a "not detected" result does not prove the mark is gone. Use Mistral's
+  detector before/after to measure, and report it as a vendor oracle only for
+  Mistral Serverless/Private Cloud output.
 
 Source: [Keyrings and TextOrca](https://mistral.ai/news/keyrings-textorca-watermark/),
 [content authenticity announcement](https://mistral.ai/news/content-authenticity/),

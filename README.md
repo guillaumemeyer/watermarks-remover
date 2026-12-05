@@ -437,8 +437,9 @@ curl -s https://api.mistral.ai/v1/watermarking/detect \
 ```
 
 The response carries two independent verdicts, each `"true"`, `"false"`, or
-empty (`null`) when it does not apply, plus a reason. The shape is (reasons
-abbreviated):
+empty (`null`) when it does not apply — or when the check could not run (for
+example, a PDF whose text cannot be read). The accompanying `*_reason` says
+which. The shape is (reasons abbreviated):
 
 ```json
 {
@@ -451,12 +452,13 @@ abbreviated):
 
 Run it before and after a clean to measure what Layer B actually changed. Read
 the answer conservatively: the watermark is statistical, text under about 200
-tokens is too short to detect reliably, and editing or paraphrasing dilutes it.
-The API checks only content generated on Mistral's Serverless and Private Cloud
-deployments, not self-hosted or open-weight output — there, watermarking is a
-property of the inference engine (Mistral's implementation lives in vLLM). A
-negative result is not proof of human authorship, and C2PA tools read metadata
-only; they cannot detect the watermark.
+tokens is too short to detect reliably, and editing or paraphrasing can dilute
+it — but detection can still succeed. The API checks content generated on
+Mistral's Serverless and Private Cloud deployments; it cannot check self-hosted
+output signed with your own keys. Open weights are not excluded by themselves:
+watermarking is a property of the inference engine (Mistral's implementation
+lives in vLLM). A negative result is not proof of human authorship, and C2PA
+tools read metadata only; they cannot detect the watermark.
 
 Sources: [Keyrings and TextOrca](https://mistral.ai/news/keyrings-textorca-watermark/)
 (method), [content authenticity](https://mistral.ai/news/content-authenticity/)
