@@ -60,8 +60,9 @@ property of "AI-ness" the way perplexity is.
   verified without the applicable detector and key, so no rewrite removes a
   watermark with certainty.
 
-Vendor status notes: Google retired SynthID text watermarking on the Generative
-Language API (mid-2026), so current API output is no longer watermarked.
+Vendor status notes: Gemini API, Google AI Studio and Antigravity text is
+SynthID-watermarked (Google staff correction, Aug 19, 2026), but no public
+detection endpoint exists.
 Anthropic's text-watermark detection API is not public, so no local tool can
 verify a Claude watermark.
 
