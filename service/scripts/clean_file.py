@@ -20,6 +20,7 @@ from common import (
     guard_binary,
     result_has_changes,
     safe_write_text,
+    split_utf8_bom,
 )
 from container_meta import clean_container, detect_container_format, office_owner_file
 from format_dispatch import classify
@@ -149,14 +150,19 @@ def main() -> int:
         dest = args.output or cleaned_path(args.path)
 
     if kind == "text":
-        text = raw.decode("utf-8", errors="surrogateescape")
+        # A leading UTF-8 BOM is an encoding signature, not content (#442). It
+        # is split off before cleaning and written back afterwards, so taking
+        # the audit's advice cannot break a .ps1 that PowerShell 5.1 reads as
+        # ANSI without one, or a .csv Excel opens as the code page.
+        bom, body = split_utf8_bom(raw)
+        text = body.decode("utf-8", errors="surrogateescape")
         cleaned, stats = clean_text(
             text,
             nfkc=args.nfkc,
             aggressive_homoglyphs=args.aggressive_homoglyphs,
         )
         dest.parent.mkdir(parents=True, exist_ok=True)
-        safe_write_text(dest, cleaned)
+        safe_write_text(dest, ("\ufeff" if bom else "") + cleaned)
         result = {
             "kind": "text",
             "input": str(args.path),
