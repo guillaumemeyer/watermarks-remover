@@ -1282,10 +1282,18 @@ def _clean_payload(data: bytes, name: str, options: dict[str, Any]) -> dict[str,
             report: dict[str, Any] = {"kind": "text", "stats": stats, "length": len(cleaned)}
             report["layer_b"] = layer_b
             if not layer_b_enabled:
-                report["note"] = (
-                    "Layer A only: options.layer_b was false, so statistical "
-                    "watermarks were neither measured nor rewritten."
-                )
+                detected = detect_before or detect_after
+                if detected:
+                    report["note"] = (
+                        "Layer A only: options.layer_b was false, so the text was "
+                        "not rewritten by Layer B; the detector readings above "
+                        "measure the Layer A output."
+                    )
+                else:
+                    report["note"] = (
+                        "Layer A only: options.layer_b was false, so statistical "
+                        "watermarks were neither measured nor rewritten."
+                    )
             if detector_reports:
                 report["text_detectors"] = detector_reports
         elif kind == "image":
