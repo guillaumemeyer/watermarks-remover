@@ -106,6 +106,7 @@ ALLOWED_CLEAN_OPTIONS = {
     "nfkc": bool,
     "aggressive_homoglyphs": bool,
     "normalize_spaces": bool,
+    "layer_b": bool,
     "keep_non_ai_metadata": bool,
     "also_layer_a_text": bool,
     "remove_pixel": str,
@@ -929,6 +930,11 @@ def _parse_clean_options(options: Any) -> dict[str, Any]:
         raise ValueError(
             f"option 'clean_attachments' must be one of {sorted(CLEAN_ATTACHMENT_MODES)}"
         )
+    # Layer A-only text cleaning is an explicit opt-out; pairing it with a
+    # strategy would silently ignore that strategy, so reject the combination
+    # instead of guessing which one the caller meant.
+    if options.get("layer_b") is False and "strategy" in options:
+        raise ValueError("option 'layer_b': false cannot be combined with 'strategy'")
     # A per-request strategy overrides the default; validate it up front so a bad
     # tactic/intensity is a 400 rather than a mid-clean failure.
     if "strategy" in options:
@@ -1252,22 +1258,42 @@ def _clean_payload(data: bytes, name: str, options: dict[str, Any]) -> dict[str,
                 aggressive_homoglyphs=bool(options.get("aggressive_homoglyphs")),
                 normalize_spaces=bool(options.get("normalize_spaces", True)),
             )
-            # Layer B is a required step for text cleaning: always apply the
-            # default (or per-request) rewrite strategy and reject (400) when no
-            # strategy is available or a step's backend/model can't run.
-            strategy = options.get("strategy") or _DEFAULT_STRATEGY
-            if not strategy:
-                raise ValueError(
-                    "Layer B rewrite is required for text cleaning; configure a "
-                    "default strategy (config/clean_strategy.json) or pass "
-                    "options.strategy"
-                )
-            cleaned, layer_b = _apply_layer_b(cleaned, strategy, options)
+            # Layer B is the default for text cleaning, but a caller can ask for
+            # the deterministic half alone with options.layer_b: false (e.g. no
+            # rewrite backend, or text that should not be sent to a model). When
+            # enabled, always apply the default (or per-request) strategy and
+            # reject (400) when no strategy is available or a step's backend
+            # cannot run.
+            layer_b_enabled = options.get("layer_b", True)
+            if layer_b_enabled:
+                strategy = options.get("strategy") or _DEFAULT_STRATEGY
+                if not strategy:
+                    raise ValueError(
+                        "Layer B rewrite is required for text cleaning; configure a "
+                        "default strategy (config/clean_strategy.json) or pass "
+                        "options.strategy (or disable it with options.layer_b: false)"
+                    )
+                cleaned, layer_b = _apply_layer_b(cleaned, strategy, options)
+            else:
+                layer_b = None
             if detect_after:
                 detector_reports["after"] = run_text_detectors(cleaned)
             cleaned_bytes = cleaned.encode("utf-8", errors="surrogateescape")
             report: dict[str, Any] = {"kind": "text", "stats": stats, "length": len(cleaned)}
             report["layer_b"] = layer_b
+            if not layer_b_enabled:
+                detected = detect_before or detect_after
+                if detected:
+                    report["note"] = (
+                        "Layer A only: options.layer_b was false, so the text was "
+                        "not rewritten by Layer B; the detector readings above "
+                        "measure the Layer A output."
+                    )
+                else:
+                    report["note"] = (
+                        "Layer A only: options.layer_b was false, so statistical "
+                        "watermarks were neither measured nor rewritten."
+                    )
             if detector_reports:
                 report["text_detectors"] = detector_reports
         elif kind == "image":
