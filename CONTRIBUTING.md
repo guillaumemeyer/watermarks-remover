@@ -25,7 +25,7 @@ issue.
 
 - **Python 3.10+** (stdlib only for the skill scripts; optional rewrite backends
   use HTTP to local Ollama / OpenAI-compatible endpoints)
-- From the repo root: `python3 -m pytest -q` should pass before you open a PR
+- For development, install uv and run `uv sync --locked --python 3.12` from the repo root to match CI. Optional backends use separate environments.
 - Optional for manual file checks: [`c2patool`](https://github.com/contentauth/c2pa-rs/tree/main/cli), [`exiftool`](https://exiftool.org/) (PDF)
 
 ## Layout
@@ -60,7 +60,7 @@ issue.
 
 - [ ] Behaviour matches `SKILL.md` / `references/removal-matrix.md` when relevant
 - [ ] Unit tests updated or added under `tests/`
-- [ ] `python3 -m pytest -q` passes
+- [ ] `uv run --locked pytest -q` passes
 - [ ] Docs updated (README and/or skill references) if user-facing behaviour
       changes
 - [ ] No drive-by refactors unrelated to the fix or feature

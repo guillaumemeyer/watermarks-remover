@@ -11,8 +11,8 @@ updates:
       day: "monday"
     open-pull-requests-limit: 5
 
-  # Root dev/test dependencies (requirements-dev.txt: pytest, pip-audit).
-  - package-ecosystem: "pip"
+  # Root dev/test dependencies and lockfile.
+  - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"

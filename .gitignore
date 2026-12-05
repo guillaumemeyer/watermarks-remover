@@ -35,7 +35,8 @@
 !/Makefile
 !/pytest.ini
 !/README.md
-!/requirements-dev.txt
+!/pyproject.toml
+!/uv.lock
 !/ruff.toml
 !/SECURITY.md
 !/stealer/
