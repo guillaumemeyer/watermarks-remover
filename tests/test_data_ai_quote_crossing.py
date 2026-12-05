@@ -119,3 +119,34 @@ def test_a_greater_than_inside_a_quoted_value_does_not_end_the_tag():
     out, actions = clean_html(html)
     assert out == '<div class="x">text</div><p>Tail</p>'
     assert actions == ["drop data-ai* attributes x1"]
+
+
+def test_a_self_closing_script_tag_with_an_apostrophe_terminates():
+    # `_script_tag_is_jsonld` used to stop on the self-closing slash without
+    # advancing, so this input hung both inspect_html and clean_html.
+    html = "<script title=it's />let n = 1;</script><p>Keep</p>"
+    out, actions = clean_html(html)
+    assert out == html
+    assert actions == ["no HTML AI meta removed"]
+    _, has_ai, findings, _ = inspect_html(html)
+    assert has_ai is False
+    assert findings == []
+
+
+def test_a_quoted_self_closing_script_tag_terminates():
+    html = '<script title="x" />let n = 1;</script><p>Keep</p>'
+    out, actions = clean_html(html)
+    assert out == html
+    assert actions == ["no HTML AI meta removed"]
+
+
+def test_raw_text_content_cannot_swallow_the_next_element():
+    # A quote inside `<textarea>` content used to open a value in the tag-end
+    # scan and run past the real `</textarea>`, hiding the following div.
+    html = '<textarea><img src="</textarea><div data-ai-model="gpt">Body</div>'
+    out, actions = clean_html(html)
+    assert out == '<textarea><img src="</textarea><div>Body</div>'
+    assert actions == ["drop data-ai* attributes x1"]
+    _, has_ai, findings, _ = inspect_html(html)
+    assert has_ai is True
+    assert findings == ['attr: data-ai-model="gpt"']

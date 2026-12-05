@@ -1513,8 +1513,22 @@ _META_CONTENT_VALUE_RE = re.compile(
 # and literal `data-ai=` text inside another attribute's value is not an
 # attribute at all (#415 review). `_iter_data_ai_attributes` walks the tag with
 # the same quote rules as `_find_tag_end` and yields the attribute's own span.
+# Raw-text and RCDATA elements whose contents are not markup: a `<b'` or an
+# unterminated quote inside `<textarea>` must not be parsed as a tag and must
+# not swallow the elements that follow it.
+_RAW_TEXT_CLOSE_RES = {
+    name: re.compile(rf"</{name}(?=[\s/>])", re.I)
+    for name in ("script", "style", "title", "textarea", "xmp")
+}
+
+
 def _iter_opening_tag_spans(text: str) -> Iterator[tuple[int, int]]:
-    """Yield (start, end) for each opening tag, quote-aware and linear."""
+    """Yield (start, end) for each opening tag, quote-aware and linear.
+
+    Raw-text and RCDATA contents (``<script>``, ``<style>``, ``<title>``,
+    ``<textarea>``, ``<xmp>``) are skipped through their closing tag, so a
+    tag-like string inside them is never reported as an element.
+    """
     n = len(text)
     i = text.find("<")
     while i >= 0:
@@ -1522,7 +1536,15 @@ def _iter_opening_tag_spans(text: str) -> Iterator[tuple[int, int]]:
         if j < n and (text[j].isalpha() or text[j] in "_:"):
             end = _find_tag_end(text, i)
             yield i, end
-            i = text.find("<", end)
+            k = j
+            while k < end and text[k] not in _HTML_SPACE + "/>":
+                k += 1
+            close_re = _RAW_TEXT_CLOSE_RES.get(text[j:k].lower())
+            if close_re is not None:
+                close = close_re.search(text, end)
+                i = close.start() if close else n
+            else:
+                i = text.find("<", end)
         else:
             i = text.find("<", i + 1)
 
@@ -1715,6 +1737,12 @@ def _script_tag_is_jsonld(open_tag: str) -> bool:
             i += 1
         if i >= n or open_tag[i] == ">":
             return False
+        if open_tag[i] == "/":
+            # A self-closing slash is not part of an attribute name; without
+            # this the name scan below stops on the slash without moving, and
+            # the loop spins forever on `<script title=it's />`.
+            i += 1
+            continue
         name_start = i
         while i < n and open_tag[i] not in "=" + _HTML_SPACE + "/>":
             i += 1
