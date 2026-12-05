@@ -187,6 +187,22 @@ def test_clean_text_layer_b_false_runs_layer_a_only(monkeypatch):
     assert "Layer A only" in out["report"]["note"]
 
 
+def test_clean_text_layer_b_false_with_detection_keeps_measurement_wording(monkeypatch):
+    monkeypatch.setattr(server, "_DEFAULT_STRATEGY", None)
+    monkeypatch.setattr(server, "run_text_detectors", lambda text: {"text_only": True})
+
+    def _unexpected(*_args, **_kwargs):
+        raise AssertionError("Layer B must not run when options.layer_b is false")
+
+    monkeypatch.setattr(server, "_apply_layer_b", _unexpected)
+    out = server._clean_payload(b"Hello World!", "a.txt", {"layer_b": False, "detect_after": True})
+    assert out["report"]["layer_b"] is None
+    note = out["report"]["note"]
+    assert "not rewritten" in note
+    assert "measure the Layer A output" in note
+    assert "neither measured" not in note
+
+
 def test_parse_clean_options_rejects_layer_b_false_with_strategy():
     with pytest.raises(ValueError, match="cannot be combined with 'strategy'"):
         _parse_clean_options({"layer_b": False, "strategy": "paraphrase@0.8"})
