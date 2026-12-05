@@ -522,10 +522,12 @@ Checks `wr-core` via `GET /health` and runs each harness/heavy service with `--h
 
 ### Configuration (env vars for docker compose)
 
-**Text cleaning requires Layer B configuration** — the Layer B rewrite is a
-required step for `POST /clean` on text, so the core service needs the rewrite
-backend set up, or text cleaning returns HTTP 400. Image/container metadata
-cleaning works out of the box. For text you must configure the Layer B strategy
+**Text cleaning requires Layer B configuration** — the Layer B rewrite is the
+default step for `POST /clean` on text, so the core service needs the rewrite
+backend set up, or text cleaning returns HTTP 400. A caller that wants the
+deterministic half alone can pass `"options": {"layer_b": false}`; the service
+then runs Layer A only and reports `layer_b: null` with an explanatory note.
+Image/container metadata cleaning works out of the box. For text you must configure the Layer B strategy
 dependencies: `transformers` + `roberta-large` (for the default `mlm` step) and
 the `WATERMARKS_REWRITE_*` LLM config (for the `paraphrase` step):
 
@@ -574,8 +576,10 @@ set -a; . ./.env; set +a; python3 service/scripts/rewrite_text.py /tmp/x.txt -o 
 | `WATERMARKS_CLEAN_STRATEGY_FILE` | `server.py` `/clean` | Path to the Layer B strategy config JSON (default `config/clean_strategy.json`) |
 | `WATERMARKS_GUMBEL_KEY` | `detect_gumbel.py` / `text_detectors.py` | Secret key for keyed-Gumbel (EXP) same-key replay (e.g. `0x…`); preferred over argv — never logged |
 
-**Layer B is required for text cleaning.** `/clean` always applies the default
-strategy (from `config/clean_strategy.json`, `{"default_strategy": "paraphrase@0.8,mlm@0.2"}`) to a text file after Layer A, unless the request passes its own `"strategy"` option (an ordered `tactic@intensity` list). A strategy step is `tactic@intensity`; the `mlm` step needs `transformers` + `roberta-large`, and any LLM step (`paraphrase`, `humanize`, …) needs the `WATERMARKS_REWRITE_*` config. If the required backend/model isn't configured — or no strategy is available — `/clean` **rejects the request with a 400**. Precedence for the config path: `--strategy-config` CLI flag > `WATERMARKS_CLEAN_STRATEGY_FILE` env var > the default `config/clean_strategy.json`.
+**Layer B is the default for text cleaning.** `/clean` applies the default
+strategy (from `config/clean_strategy.json`, `{"default_strategy": "paraphrase@0.8,mlm@0.2"}`) to a text file after Layer A, unless the request passes its own `"strategy"` option (an ordered `tactic@intensity` list). A strategy step is `tactic@intensity`; the `mlm` step needs `transformers` + `roberta-large`, and any LLM step (`paraphrase`, `humanize`, …) needs the `WATERMARKS_REWRITE_*` config. If the required backend/model isn't configured — or no strategy is available — `/clean` **rejects the request with a 400**.
+
+To skip Layer B deliberately, pass `"options": {"layer_b": false}`: the response still runs Layer A, reports `"layer_b": null`, and adds a note that statistical watermarks were not measured or rewritten. Combining `layer_b: false` with `strategy` is rejected (400), so the opt-out is never silently overridden. Precedence for the config path: `--strategy-config` CLI flag > `WATERMARKS_CLEAN_STRATEGY_FILE` env var > the default `config/clean_strategy.json`.
 
 Images publish automatically on `v*` tags via [`.github/workflows/release-images.yml`](.github/workflows/release-images.yml).
 
