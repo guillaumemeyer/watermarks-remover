@@ -77,6 +77,40 @@ def test_a_markdown_file_with_a_bom_is_clean(tmp_path: Path):
     assert not is_actionable(item)
 
 
+# --------------------------------------------------------------------------
+# stylometry spans: the report indexes the file, not the stripped body
+# --------------------------------------------------------------------------
+
+DELVE_BODY = "# Notes\n\nWe delve into the result.\n"
+
+
+def _first_delve_span(item: dict) -> list[int]:
+    markers = item["stylometry"]["matched_markers"]
+    return next(m["spans"][0] for m in markers if m["phrase"] == "delve into")
+
+
+def test_text_stylometry_spans_stay_file_relative_with_a_bom(tmp_path: Path):
+    body = "Note: we delve into the result.\n"
+    path = _write(tmp_path / "bom.txt", body, bom=True)
+    item = scan_file(path, check_stylometry=True)
+    start = body.find("delve into") + 1
+    assert _first_delve_span(item) == [start, start + len("delve into")]
+
+
+def test_container_stylometry_spans_stay_file_relative_with_a_bom(tmp_path: Path):
+    path = _write(tmp_path / "bom.md", DELVE_BODY, bom=True)
+    item = scan_file(path, check_stylometry=True)
+    start = DELVE_BODY.find("delve into") + 1
+    assert _first_delve_span(item) == [start, start + len("delve into")]
+
+
+def test_stylometry_spans_are_untouched_without_a_bom(tmp_path: Path):
+    path = _write(tmp_path / "plain.txt", "Note: we delve into the result.\n", bom=False)
+    item = scan_file(path, check_stylometry=True)
+    start = "Note: we delve into the result.\n".find("delve into")
+    assert _first_delve_span(item) == [start, start + len("delve into")]
+
+
 def test_a_bom_inside_the_body_is_still_reported(tmp_path: Path):
     # The report's third case: the signature is exempt, the embedded one is not.
     path = _write(tmp_path / "bom_inner.ps1", "Write-Host " + "\ufeff" + "b\n", bom=True)

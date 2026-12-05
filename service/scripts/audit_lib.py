@@ -35,6 +35,20 @@ def text_findings(report: Any) -> tuple[list[str], list[str], int]:
     return findings, confidences, report.suspicious_total
 
 
+def _shift_stylometry_spans(stylometry: dict[str, Any], offset: int) -> None:
+    """Make marker spans file-relative after a leading BOM was stripped.
+
+    ``score_text_stylometry`` sees the body without the signature, so every
+    span it reports is one character short of the decoded file. A consumer
+    that indexes the file (or its decoded text) would land on the BOM and
+    miss the last character of the match (#442 review). Shift them back.
+    """
+    if not offset:
+        return
+    for marker in stylometry.get("matched_markers", []):
+        marker["spans"] = [[start + offset, end + offset] for start, end in marker["spans"]]
+
+
 def scan_file(
     path: Path,
     display_name: str | None = None,
@@ -45,12 +59,14 @@ def scan_file(
     kind = classify(path)
 
     if kind == "text":
+        bom_offset = 0
         try:
             # A leading UTF-8 BOM is an encoding signature, not content, so it
             # must not be scanned as a zero-width carrier (#442).
             text = path.read_text(encoding="utf-8", errors="surrogateescape")
             if text.startswith("\ufeff"):
                 text = text[1:]
+                bom_offset = 1
         except OSError:
             # A file that could not be read is a FAILED SCAN, not a clean one:
             # the old swallowed-error item carried no confidence key, so
@@ -75,7 +91,9 @@ def scan_file(
         }
         if check_stylometry and text:
             s_rep = score_text_stylometry(text, path=name)
-            item["stylometry"] = s_rep.to_dict()
+            stylometry = s_rep.to_dict()
+            _shift_stylometry_spans(stylometry, bom_offset)
+            item["stylometry"] = stylometry
             if s_rep.status == "ok" and (s_rep.score or 0.0) >= 0.65:
                 item["findings"].append(
                     f"stylometry [high_probability] score {s_rep.score:.2f} ({s_rep.confidence_level})"
@@ -131,15 +149,18 @@ def scan_file(
     stylometry_dict = None
 
     if check_stylometry and report.format in ("html", "markdown"):
+        bom_offset = 0
         try:
             text = path.read_text(encoding="utf-8", errors="surrogateescape")
             if text.startswith("\ufeff"):
                 text = text[1:]
+                bom_offset = 1
         except OSError:
             text = ""
         if text:
             s_rep = score_text_stylometry(text, path=name)
             stylometry_dict = s_rep.to_dict()
+            _shift_stylometry_spans(stylometry_dict, bom_offset)
             if s_rep.status == "ok" and (s_rep.score or 0.0) >= 0.65:
                 findings.append(
                     f"stylometry [high_probability] score {s_rep.score:.2f} ({s_rep.confidence_level})"
