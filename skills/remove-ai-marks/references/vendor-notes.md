@@ -65,9 +65,10 @@ Source: [How Claude marks AI-generated content](https://support.claude.com/en/ar
 - **Verification:** `POST https://api.mistral.ai/v1/watermarking/detect` with a
   text JSON body or one multipart `file` (exactly one, no other fields).
   Returns `watermarked` and `metadata_valid` (each a string: `"true"`,
-  `"false"`, or empty/null when it does not apply) plus reasons. API key
-  required, not billed. The public page `https://mistral.ai/verify` checks a
-  file for both layers without a key; for text it reads only a PDF. The API
+  `"false"`, or empty/null when it does not apply or the check could not run —
+  for example, unreadable PDF text) plus reasons that explain the verdict. API
+  key required, not billed. The public page `https://mistral.ai/verify` checks
+  a file for both layers without a key; for text it reads only a PDF. The API
   checks only Serverless and Private Cloud output — it cannot check self-hosted
   content signed with your own keys.
 - **C2PA caveat:** generic C2PA tools may show Mistral Content Credentials as
