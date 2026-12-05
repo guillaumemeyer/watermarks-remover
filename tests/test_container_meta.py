@@ -701,6 +701,135 @@ def test_docx_scrubs_docprops_provenance_fields_unconditionally():
     assert any("drop part docProps/custom.xml" in a for a in actions)
 
 
+def _make_docx_with_core_properties() -> bytes:
+    """DOCX whose core.xml carries the document's own, non-provenance properties."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(
+            "[Content_Types].xml",
+            """<?xml version="1.0"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+</Types>""",
+        )
+        zf.writestr(
+            "word/document.xml",
+            '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body></w:document>',
+        )
+        zf.writestr(
+            "docProps/core.xml",
+            """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/">
+  <dc:title>Quarterly notes</dc:title>
+  <dc:creator>Ghostwriter</dc:creator>
+  <cp:lastModifiedBy>Ghostwriter</cp:lastModifiedBy>
+  <cp:revision>7</cp:revision>
+  <cp:lastPrinted>2024-05-01T10:00:00Z</cp:lastPrinted>
+  <cp:contentStatus>Draft</cp:contentStatus>
+  <dc:language>en-US</dc:language>
+</cp:coreProperties>""",
+        )
+    return buf.getvalue()
+
+
+def test_docx_strip_all_metadata_clears_core_properties():
+    """#420: strip_all_metadata has to blank the document's own core properties."""
+    data = _make_docx_with_core_properties()
+    cleaned, actions = clean_docx(data, strip_all_metadata=True)
+
+    with zipfile.ZipFile(io.BytesIO(cleaned)) as zf:
+        core = zf.read("docProps/core.xml").decode()
+
+    for field in (
+        "dc:title",
+        "dc:creator",
+        "cp:lastModifiedBy",
+        "cp:revision",
+        "cp:contentStatus",
+        "dc:language",
+    ):
+        assert f"<{field}></{field}>" in core or f"<{field}/>" in core
+    for label in ("dc:title", "cp:revision", "cp:contentStatus", "dc:language"):
+        assert f"scrub docProps/core.xml field {label}" in actions
+    # A date-typed property cannot be blanked without invalidating the part.
+    assert "<cp:lastPrinted>2024-05-01T10:00:00Z</cp:lastPrinted>" in core
+
+
+def test_docx_strip_all_metadata_ignores_cdata_and_empty_elements():
+    """#420 review: a self-closing title or a CDATA `</name>` must not corrupt."""
+    buf = io.BytesIO()
+    core = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
+        "  <dc:title/>\n"
+        "  <cp:revision>7</cp:revision>\n"
+        "  <cp:contentStatus><![CDATA[</dc:title>]]></cp:contentStatus>\n"
+        "  <dc:language>en-US</dc:language>\n"
+        "</cp:coreProperties>"
+    )
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "[Content_Types].xml",
+            """<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+</Types>""",
+        )
+        zf.writestr(
+            "word/document.xml",
+            '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body></w:document>",
+        )
+        zf.writestr("docProps/core.xml", core)
+
+    cleaned, actions = clean_docx(buf.getvalue(), strip_all_metadata=True)
+
+    with zipfile.ZipFile(io.BytesIO(cleaned)) as zf:
+        result = zf.read("docProps/core.xml").decode()
+
+    # Siblings survive, every populated property is cleared, and the CDATA
+    # lookalike closing tag never truncates a later property block.
+    assert "<cp:revision></cp:revision>" in result or "<cp:revision/>" in result
+    assert "<cp:contentStatus></cp:contentStatus>" in result or "<cp:contentStatus/>" in result
+    assert "<dc:language></dc:language>" in result or "<dc:language/>" in result
+    assert any("docProps/core.xml field dc:language" in a for a in actions)
+    assert any("docProps/core.xml field cp:contentStatus" in a for a in actions)
+
+
+def test_docx_default_clean_keeps_core_properties():
+    data = _make_docx_with_core_properties()
+    cleaned, _ = clean_docx(data)
+
+    with zipfile.ZipFile(io.BytesIO(cleaned)) as zf:
+        core = zf.read("docProps/core.xml").decode()
+
+    assert "<dc:title>Quarterly notes</dc:title>" in core
+    assert "<cp:revision>7</cp:revision>" in core
+    assert "<cp:contentStatus>Draft</cp:contentStatus>" in core
+    assert "<dc:language>en-US</dc:language>" in core
+    # Provenance is still scrubbed unconditionally.
+    assert "<dc:creator></dc:creator>" in core or "<dc:creator/>" in core
+
+
+def test_clean_container_forwards_strip_all_metadata(tmp_path: Path):
+    src = tmp_path / "in.docx"
+    src.write_bytes(_make_docx_with_core_properties())
+    dest = tmp_path / "out.docx"
+    result = clean_container(src, dest, strip_all_metadata=True)
+
+    assert result["format"] == "docx"
+    with zipfile.ZipFile(dest) as zf:
+        core = zf.read("docProps/core.xml").decode()
+    assert "Quarterly notes" not in core
+    assert "<cp:revision>7</cp:revision>" not in core
+    assert any("scrub docProps/core.xml field dc:title" in a for a in result["actions"])
+
+
 def test_docx_docprops_scrub_clears_residual_warning(tmp_path: Path):
     src = tmp_path / "in.docx"
     src.write_bytes(_make_docx_with_docprops())

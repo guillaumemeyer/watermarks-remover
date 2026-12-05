@@ -1395,6 +1395,7 @@ def _clean_payload(data: bytes, name: str, options: dict[str, Any]) -> dict[str,
                 deep_images=str(options.get("deep_images", "auto")),
                 clean_attachments=str(options.get("clean_attachments", DEFAULT_CLEAN_ATTACHMENTS)),
                 normalize_spaces=bool(options.get("normalize_spaces", True)),
+                strip_all_metadata=bool(options.get("strip_all_metadata", False)),
             )
             cleaned_bytes = dest.read_bytes()
             report = {"kind": "container", **result}
