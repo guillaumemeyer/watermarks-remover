@@ -25,11 +25,13 @@ Detectors:
   detection API. Reports unavailable until a public endpoint exists; the
   interface it must implement is already defined here.
 
-Vendor note (Aug 2026): Google retired SynthID text watermarking on the
-Generative Language API — API text output is no longer watermarked and
-DETECT_TEXT_WATERMARK is rejected on current (3.x) models. The former
-gemini-synthid-text detector was removed for this reason; a vendor seam can
-be re-added if Google exposes detection again (e.g. via Vertex AI).
+Vendor note (Aug 2026): Google confirmed on the AI Developers Forum
+(Aug 19, 2026) that text generated via the Gemini API, Google AI Studio and
+Antigravity **is** SynthID-watermarked, correcting an earlier statement. No
+public detection endpoint exists: DETECT_TEXT_WATERMARK is rejected on
+current (3.x) models and the SynthID Detector portal is waitlist-only, so
+the gemini-synthid-text detector stays removed; a vendor seam can be
+re-added if Google exposes detection again (e.g. via Vertex AI).
 """
 
 from __future__ import annotations
