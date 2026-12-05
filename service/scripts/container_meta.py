@@ -283,6 +283,105 @@ class ContainerInspectReport:
         }
 
 
+_HTML_ROOT_TAGS = frozenset(
+    {
+        "a",
+        "article",
+        "body",
+        "button",
+        "div",
+        "footer",
+        "form",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "head",
+        "header",
+        "html",
+        "iframe",
+        "img",
+        "input",
+        "label",
+        "li",
+        "link",
+        "main",
+        "meta",
+        "nav",
+        "noscript",
+        "ol",
+        "p",
+        "script",
+        "section",
+        "span",
+        "style",
+        "table",
+        "tbody",
+        "td",
+        "template",
+        "th",
+        "thead",
+        "title",
+        "tr",
+        "ul",
+    }
+)
+
+
+def _sniff_markup_format(data: bytes) -> str | None:
+    """Classify markup bytes as ``html`` or ``svg`` by their root element.
+
+    Unknown-extension templates usually carry an inline SVG icon, so a bare
+    ``b"svg"`` substring match misroutes ordinary HTML into the SVG cleaner
+    (#399). Walk past a BOM, XML declaration and comments, then decide from
+    the document root: an HTML doctype or HTML root tag stays HTML even when
+    an ``<svg>`` appears later in the document.
+    """
+    head = data[:500].lower()
+    i = 0
+    limit = len(head)
+    while i < limit:
+        for token in (b"\xef\xbb\xbf", b" ", b"\t", b"\r", b"\n"):
+            if head.startswith(token, i):
+                i += len(token)
+                break
+        else:
+            if head.startswith(b"<?xml", i):
+                end = head.find(b"?>", i)
+                if end == -1:
+                    return None
+                i = end + 2
+                continue
+            if head.startswith(b"<!--", i):
+                end = head.find(b"-->", i)
+                if end == -1:
+                    return None
+                i = end + 3
+                continue
+            break
+
+    if head.startswith(b"<!doctype", i):
+        end = head.find(b">", i)
+        decl = head[i + 2 : end if end != -1 else limit]
+        if b"svg" in decl:
+            return "svg"
+        if b"html" in decl:
+            return "html"
+        return None
+
+    match = re.match(rb"<([a-z][a-z0-9_:-]*)", head[i:])
+    if not match:
+        return None
+    tag = match.group(1).decode("ascii")
+    if tag == "svg" or tag.endswith(":svg"):
+        return "svg"
+    if tag in _HTML_ROOT_TAGS:
+        return "html"
+    return None
+
+
 def detect_container_format(path: Path, data: bytes | None = None) -> str:
     ext = path.suffix.lower()
     if ext in (".svg",):
@@ -308,8 +407,10 @@ def detect_container_format(path: Path, data: bytes | None = None) -> str:
     if data is not None:
         if data[:4] == b"%PDF":
             return "pdf"
-        if data[:100].lstrip().startswith(b"<") and b"svg" in data[:500].lower():
-            return "svg"
+        if data[:100].lstrip().startswith(b"<"):
+            markup = _sniff_markup_format(data)
+            if markup is not None:
+                return markup
         if data[:2] == b"PK":
             # zip-based; sniff
             try:

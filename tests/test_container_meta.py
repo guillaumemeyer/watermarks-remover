@@ -1020,6 +1020,66 @@ def test_clean_file_in_place_for_every_container_ext(tmp_path: Path, ext: str, m
     )
 
 
+_HTML_WITH_INLINE_SVG = (
+    b'<!DOCTYPE html>\n<html><head><meta name="generator" content="Claude"></head>'
+    b'<body><svg width="10" height="10"><circle r="4"/></svg><p>hello</p></body></html>'
+)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        _HTML_WITH_INLINE_SVG,
+        b'<html><head><meta name="generator" content="Claude"></head>'
+        b'<body><svg width="10"></svg></body></html>',
+        b'<meta name="generator" content="Claude"><svg viewBox="0 0 1 1"></svg>',
+        b"<div><svg></svg></div>",
+    ],
+)
+def test_detect_container_format_html_with_inline_svg_is_html(data):
+    # An inline SVG icon used to match the bare b"svg" substring and route
+    # ordinary HTML into the SVG pipeline, which cannot remove generator meta
+    # tags (#399).
+    assert detect_container_format(Path("page.hbs"), data) == "html"
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b'<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg"></svg>',
+        b'<svg width="10" height="10"></svg>',
+        b'  <SVG viewBox="0 0 1 1"></SVG>',
+    ],
+)
+def test_detect_container_format_svg_root_is_svg(data):
+    assert detect_container_format(Path("icon"), data) == "svg"
+
+
+def test_detect_container_format_rejects_bare_svg_substring():
+    # No real <svg> element: the old substring match classified this as SVG.
+    assert detect_container_format(Path("x"), b"<svgfoo></svgfoo>") == "unknown"
+
+
+def test_clean_file_html_template_inline_svg_uses_html_pipeline(tmp_path: Path):
+    page = tmp_path / "page.hbs"
+    page.write_bytes(_HTML_WITH_INLINE_SVG)
+
+    inspected = _run("inspect_file.py", str(page), "--json")
+    assert inspected.returncode == 1, inspected.stderr
+    report = json.loads(inspected.stdout)
+    assert report["kind"] == "container"
+    assert report["format"] == "html"
+
+    out = tmp_path / "out.hbs"
+    cleaned = _run("clean_file.py", str(page), "-o", str(out), "--json")
+    assert cleaned.returncode == 0, cleaned.stderr
+    result = json.loads(cleaned.stdout)
+    assert result["format"] == "html"
+    assert result["still_has_ai_metadata"] is False
+    assert b'name="generator"' not in out.read_bytes()
+    assert b"<svg" in out.read_bytes()
+
+
 def test_container_inspectors_survive_malformed_zip():
     # A truncated or garbage container degrades to a clear finding instead of
     # raising, for docx, odt, and format detection.
