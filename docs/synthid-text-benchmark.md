@@ -71,9 +71,10 @@ Prerequisites (all external, matching the repo's optional-harness model):
 API keys are read from the environment only (WATERMARKS_REWRITE_API_KEY),
 never argv. Non-loopback rewrite endpoints require --rewrite-allow-remote.
 
-No vendor tier: Google retired SynthID text watermarking on its API in
-Aug 2026 (DETECT_TEXT_WATERMARK is rejected on current models), so detection
-here is MarkLLM same-config only. A vendor tier can be re-added if Google
+No vendor tier: Gemini API text **is** SynthID-watermarked (Google's
+Aug 19, 2026 correction), but DETECT_TEXT_WATERMARK is rejected on current
+models and no public detector exists, so detection here is MarkLLM
+same-config only. A vendor tier can be re-added if Google
 exposes detection again (e.g. via Vertex AI).
 
 **How variants map to rewrites:** each <tactic>:<candidates> variant runs
@@ -238,7 +239,7 @@ are not a constraint inside the container either.
   reproducible (fixed seeds, pinned MarkLLM commit, recorded commands).
 - Cannot claim: that Google's production SynthID-Text detector will fail.
   MarkLLM's SynthID is a research reimplementation with a different keying,
-  and Google retired text watermark detection on its API (Aug 2026), so no
+  and Google exposes no text watermark detection endpoint (Aug 2026), so no
   vendor tier exists to verify against. Rewriting with a watermarked model
   can also re-stamp the text - run --restamp-control to check.
 
