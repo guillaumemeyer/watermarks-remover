@@ -868,7 +868,10 @@ def clean_markdown(text: str) -> tuple[str, list[str]]:
             kept.append(line)
         new_block = "\n".join(kept).strip("\n")
         if new_block:
-            out = f"---\n{new_block}\n---\n{body}"
+            # Rebuild the block only when something was dropped: splitting and
+            # joining it would rewrite the original CRLF fences to LF and
+            # report a change for a file whose metadata was already clean.
+            out = text if not actions else f"---\n{new_block}\n---\n{body}"
         else:
             out = body.lstrip("\n")
             actions.append("removed empty frontmatter block")

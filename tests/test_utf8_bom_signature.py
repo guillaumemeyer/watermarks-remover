@@ -175,6 +175,32 @@ def test_clean_markdown_of_a_bom_only_file_is_a_no_op(tmp_path: Path):
     assert result["changed"] is False
 
 
+@pytest.mark.parametrize("bom", [True, False])
+def test_clean_markdown_keeps_crlf_frontmatter_bytes_when_no_field_is_dropped(
+    tmp_path: Path, bom: bool
+):
+    # Rebuilding the block rewrote the fences with LF even when every field was
+    # kept, so a clean file came back changed. The original bytes stay.
+    body = "---\r\ntitle: Example\r\n---\r\nBody\r\n"
+    src = _write(tmp_path / "frontmatter.md", body, bom=bom)
+    dest = tmp_path / "out.md"
+    result = clean_container(src, dest)
+    assert dest.read_bytes() == src.read_bytes()
+    assert result["changed"] is False
+
+
+def test_clean_markdown_still_drops_provenance_from_bom_crlf_frontmatter(tmp_path: Path):
+    body = "---\r\ntitle: Example\r\nai_generated: true\r\n---\r\nBody\r\n"
+    src = _write(tmp_path / "frontmatter.md", body, bom=True)
+    dest = tmp_path / "out.md"
+    result = clean_container(src, dest)
+    data = dest.read_bytes()
+    assert data.startswith(BOM)
+    assert b"ai_generated" not in data
+    assert b"title: Example" in data
+    assert result["changed"] is True
+
+
 def test_clean_html_keeps_the_signature(tmp_path: Path):
     src = _write(tmp_path / "bom.html", "<p>A" + ZWSP + "B</p>\n", bom=True)
     dest = tmp_path / "out.html"
