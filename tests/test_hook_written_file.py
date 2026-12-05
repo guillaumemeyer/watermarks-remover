@@ -31,6 +31,8 @@ def run_hook(payload, *args: str, env: dict[str, str] | None = None):
     # silently decide what mode these tests exercise.
     full_env.pop("WATERMARKS_HOOK_MODE", None)
     full_env.pop("CLAUDE_PLUGIN_OPTION_HOOK_MODE", None)
+    full_env.pop("WATERMARKS_HOOK_EXCLUDE", None)
+    full_env.pop("CLAUDE_PLUGIN_OPTION_HOOK_EXCLUDE", None)
     full_env.update(env or {})
     return subprocess.run(
         [sys.executable, str(HOOK), *args],
@@ -105,6 +107,90 @@ def test_unknown_mode_falls_back_to_check_instead_of_cleaning(marked_file):
     assert result.returncode == EXIT_SHOW_MODEL
     assert marked_file.read_bytes() == MARKED.read_bytes()
     assert "unknown hook mode" in result.stderr
+
+
+# --------------------------------------------------------------------------
+# path excludes (#444)
+# --------------------------------------------------------------------------
+
+
+def test_exclude_from_the_environment_skips_the_file(marked_file):
+    before = marked_file.read_bytes()
+
+    result = run_hook(
+        write_event(marked_file),
+        env={"WATERMARKS_HOOK_EXCLUDE": str(marked_file.parent / "*.md")},
+    )
+
+    assert result.returncode == EXIT_QUIET
+    assert result.stdout == ""
+    assert marked_file.read_bytes() == before
+
+
+def test_exclude_can_come_from_the_plugin_option(marked_file):
+    result = run_hook(
+        write_event(marked_file),
+        env={"CLAUDE_PLUGIN_OPTION_HOOK_EXCLUDE": str(marked_file)},
+    )
+
+    assert result.returncode == EXIT_QUIET
+    assert result.stdout == ""
+
+
+def test_exclude_accepts_comma_separated_globs_and_the_cli_flag(marked_file):
+    patterns = f"{marked_file.parent / 'nope-*.md'}, {marked_file}"
+
+    result = run_hook(write_event(marked_file), "--exclude", patterns)
+
+    assert result.returncode == EXIT_QUIET
+    assert result.stdout == ""
+
+
+def test_exclude_wins_over_clean_mode(marked_file):
+    before = marked_file.read_bytes()
+
+    result = run_hook(
+        write_event(marked_file),
+        "--mode",
+        "clean",
+        env={"WATERMARKS_HOOK_EXCLUDE": str(marked_file)},
+    )
+
+    assert result.returncode == EXIT_QUIET
+    assert marked_file.read_bytes() == before
+
+
+def test_non_matching_exclude_still_reports_marks(marked_file):
+    result = run_hook(
+        write_event(marked_file),
+        env={"WATERMARKS_HOOK_EXCLUDE": str(marked_file.parent / "other-*.md")},
+    )
+
+    assert result.returncode == EXIT_SHOW_MODEL
+    assert "U+200B" in result.stderr
+
+
+def test_unresolvable_tilde_user_pattern_is_skipped_not_fatal(marked_file):
+    # Path.expanduser() raises RuntimeError for an unknown ~user; that must not
+    # abort the list, or a later valid exclusion would never be compared.
+    patterns = f"~no-such-user-here-xyz/notes.md,{marked_file}"
+
+    result = run_hook(write_event(marked_file), "--exclude", patterns)
+
+    assert result.returncode == EXIT_QUIET
+    assert result.stderr == ""
+
+
+def test_backslash_pattern_matches_a_forward_slash_path(marked_file):
+    # The same glob may arrive with Windows separators even on POSIX hosts.
+    native = str(marked_file)
+    forwarded = native.replace(os.sep, "/")
+    pattern = forwarded.replace("/", "\\")
+
+    result = run_hook(write_event(marked_file), "--exclude", pattern)
+
+    assert result.returncode == EXIT_QUIET
+    assert result.stdout == ""
 
 
 # --------------------------------------------------------------------------
