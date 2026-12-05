@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import json
 import os
@@ -250,6 +251,29 @@ def write_text_output(text: str, path: str | None) -> None:
             sys.stdout.write("\n")
         return
     safe_write_text(path, text)
+
+
+UTF8_BOM = codecs.BOM_UTF8
+
+
+def split_utf8_bom(data: bytes) -> tuple[bytes, bytes]:
+    """Split a leading UTF-8 BOM off *data*, returning ``(bom, body)``.
+
+    A BOM at offset 0 is an encoding signature, not content. PowerShell 5.1
+    reads a ``.ps1`` without one as the ANSI code page, Excel needs one on a
+    ``.csv``, and some ``.cmd``/``.resx`` toolchains require one, so treating it
+    as a zero-width carrier reports a file that was correct before and then
+    strips the signature that made it work (#442).
+
+    A U+FEFF anywhere after offset 0 is still content: still reported, still
+    removed. Only the first three bytes are exempt, and only as a signature.
+
+    A caller that rewrites the file puts *bom* back, so cleaning a file whose
+    only finding was the signature is a no-op on disk.
+    """
+    if data.startswith(UTF8_BOM):
+        return UTF8_BOM, data[len(UTF8_BOM) :]
+    return b"", data
 
 
 def _default_file_mode() -> int:

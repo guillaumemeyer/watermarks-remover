@@ -31,6 +31,7 @@ from common import (
     safe_arg,
     safe_write_bytes,
     safe_write_text,
+    split_utf8_bom,
     subprocess_creationflags,
     subprocess_preexec_fn,
     which,
@@ -867,7 +868,10 @@ def clean_markdown(text: str) -> tuple[str, list[str]]:
             kept.append(line)
         new_block = "\n".join(kept).strip("\n")
         if new_block:
-            out = f"---\n{new_block}\n---\n{body}"
+            # Rebuild the block only when something was dropped: splitting and
+            # joining it would rewrite the original CRLF fences to LF and
+            # report a change for a file whose metadata was already clean.
+            out = text if not actions else f"---\n{new_block}\n---\n{body}"
         else:
             out = body.lstrip("\n")
             actions.append("removed empty frontmatter block")
@@ -4562,13 +4566,15 @@ def inspect_container(
     elif fmt == "html":
         # surrogateescape, not replace: clean_container() decodes the same way,
         # and U+FFFD substitutions would make the two disagree on the counts.
-        body = data.decode("utf-8", errors="surrogateescape")
+        # A leading UTF-8 BOM is an encoding signature, not content (#442), so
+        # it is split off before the Layer A scan below sees the body.
+        body = split_utf8_bom(data)[1].decode("utf-8", errors="surrogateescape")
         has_c2pa, has_ai, findings, details = inspect_html(body)
     elif fmt == "markdown":
-        body = data.decode("utf-8", errors="surrogateescape")
+        body = split_utf8_bom(data)[1].decode("utf-8", errors="surrogateescape")
         has_c2pa, has_ai, findings, details = inspect_markdown(body)
     elif fmt == "latex":
-        body = data.decode("utf-8", errors="surrogateescape")
+        body = split_utf8_bom(data)[1].decode("utf-8", errors="surrogateescape")
         has_c2pa, has_ai, findings, details = inspect_latex(body)
     else:
         has_c2pa, has_ai, findings = False, False, [f"unsupported container: {fmt}"]
@@ -4584,6 +4590,13 @@ def inspect_container(
         ta = inspect_text(body).to_dict()
         layer_a_total = ta["suspicious_total"]
         layer_a_hits = ta["hits"]
+        if split_utf8_bom(data)[0]:
+            # sample_offsets index the stripped body; the file keeps the
+            # signature at offset 0, so add it back for the caller (#442
+            # review). Files without a signature keep their offsets.
+            for hit in layer_a_hits:
+                if hit.get("sample_offsets"):
+                    hit["sample_offsets"] = [o + 1 for o in hit["sample_offsets"]]
         for h in layer_a_hits:
             findings.append(f"layer-a: {h['codepoint']} {h['label']} x{h['count']} ({h['kind']})")
     elif fmt == "epub":
@@ -4731,7 +4744,8 @@ def clean_container(
         )
         safe_write_bytes(dest, cleaned)
     elif fmt == "html":
-        text = data.decode("utf-8", errors="surrogateescape")
+        bom, raw_body = split_utf8_bom(data)
+        text = raw_body.decode("utf-8", errors="surrogateescape")
         text, actions = clean_html(text)
         if also_layer_a_text:
             text2, stats = clean_text(text, normalize_spaces=normalize_spaces)
@@ -4740,9 +4754,12 @@ def clean_container(
                     f"layer A text: removed={stats['removed_count']} replaced={stats['replaced_count']}"
                 )
                 text = text2
-        safe_write_text(dest, text)
+        # The signature goes back only after Layer A, which removes every other
+        # U+FEFF in the body (#442).
+        safe_write_text(dest, ("\ufeff" if bom else "") + text)
     elif fmt == "markdown":
-        text = data.decode("utf-8", errors="surrogateescape")
+        bom, raw_body = split_utf8_bom(data)
+        text = raw_body.decode("utf-8", errors="surrogateescape")
         text, actions = clean_markdown(text)
         if also_layer_a_text:
             text2, stats = clean_text(text, normalize_spaces=normalize_spaces)
@@ -4751,9 +4768,10 @@ def clean_container(
                     f"layer A text: removed={stats['removed_count']} replaced={stats['replaced_count']}"
                 )
                 text = text2
-        safe_write_text(dest, text)
+        safe_write_text(dest, ("\ufeff" if bom else "") + text)
     elif fmt == "latex":
-        text = data.decode("utf-8", errors="surrogateescape")
+        bom, raw_body = split_utf8_bom(data)
+        text = raw_body.decode("utf-8", errors="surrogateescape")
         text, actions = clean_latex(text)
         if also_layer_a_text:
             text2, stats = clean_text(text, normalize_spaces=normalize_spaces)
@@ -4762,7 +4780,7 @@ def clean_container(
                     f"layer A text: removed={stats['removed_count']} replaced={stats['replaced_count']}"
                 )
                 text = text2
-        safe_write_text(dest, text)
+        safe_write_text(dest, ("\ufeff" if bom else "") + text)
     else:
         raise ValueError(f"unsupported container format: {fmt}")
 
