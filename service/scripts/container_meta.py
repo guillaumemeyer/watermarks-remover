@@ -1613,7 +1613,10 @@ def _script_tag_is_jsonld(open_tag: str) -> bool:
     while i < n and open_tag[i] not in _HTML_SPACE + "/>":  # tag name
         i += 1
     while i < n:
-        while i < n and open_tag[i] in _HTML_SPACE:
+        # HTML5 treats '/' between attributes as a separator; skipping it here
+        # also prevents an infinite loop when '/' appears outside quotes (e.g.
+        # '<script src="app.js"/>' or '<script/type="application/ld+json">').
+        while i < n and open_tag[i] in _HTML_SPACE + "/":
             i += 1
         if i >= n or open_tag[i] == ">":
             return False

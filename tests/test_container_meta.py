@@ -264,6 +264,33 @@ def test_html_jsonld_gt_in_quoted_attribute_value():
     assert "digitalSourceType" not in cleaned
 
 
+def test_html_script_slash_outside_quotes_terminates_and_detects_jsonld():
+    # Regression: '/' outside quotes in a <script ...> opening tag previously
+    # caused an infinite loop in _script_tag_is_jsonld().
+    xhtml_script = '<script src="app.js"/><script>1</script>'
+    _has_c2pa, has_ai, findings, _ = inspect_html(xhtml_script)
+    assert has_ai is False
+    assert findings == []
+    cleaned, _actions = clean_html(xhtml_script)
+    assert cleaned == xhtml_script
+
+    for open_tag in (
+        '<script/type="application/ld+json">',
+        '<script / type="application/ld+json">',
+        "<script type=application/ld+json>",
+    ):
+        ai = (
+            f"{open_tag}"
+            '{"@type":"Image","digitalSourceType":"trainedAlgorithmicMedia"}'
+            "</script>"
+        )
+        _has_c2pa, has_ai, findings, _ = inspect_html(ai)
+        assert has_ai is True, open_tag
+        assert any("json-ld provenance-like block" in f for f in findings), open_tag
+        cleaned, _actions = clean_html(ai)
+        assert "digitalSourceType" not in cleaned, open_tag
+
+
 def test_html_ai_generator_still_dropped():
     html = '<meta name="generator" content="Claude">'
     cleaned, actions = clean_html(html)
