@@ -31,6 +31,7 @@ from common import (
     safe_arg,
     safe_write_bytes,
     safe_write_text,
+    split_utf8_bom,
     subprocess_creationflags,
     subprocess_preexec_fn,
     which,
@@ -4562,13 +4563,15 @@ def inspect_container(
     elif fmt == "html":
         # surrogateescape, not replace: clean_container() decodes the same way,
         # and U+FFFD substitutions would make the two disagree on the counts.
-        body = data.decode("utf-8", errors="surrogateescape")
+        # A leading UTF-8 BOM is an encoding signature, not content (#442), so
+        # it is split off before the Layer A scan below sees the body.
+        body = split_utf8_bom(data)[1].decode("utf-8", errors="surrogateescape")
         has_c2pa, has_ai, findings, details = inspect_html(body)
     elif fmt == "markdown":
-        body = data.decode("utf-8", errors="surrogateescape")
+        body = split_utf8_bom(data)[1].decode("utf-8", errors="surrogateescape")
         has_c2pa, has_ai, findings, details = inspect_markdown(body)
     elif fmt == "latex":
-        body = data.decode("utf-8", errors="surrogateescape")
+        body = split_utf8_bom(data)[1].decode("utf-8", errors="surrogateescape")
         has_c2pa, has_ai, findings, details = inspect_latex(body)
     else:
         has_c2pa, has_ai, findings = False, False, [f"unsupported container: {fmt}"]
@@ -4731,7 +4734,8 @@ def clean_container(
         )
         safe_write_bytes(dest, cleaned)
     elif fmt == "html":
-        text = data.decode("utf-8", errors="surrogateescape")
+        bom, raw_body = split_utf8_bom(data)
+        text = raw_body.decode("utf-8", errors="surrogateescape")
         text, actions = clean_html(text)
         if also_layer_a_text:
             text2, stats = clean_text(text, normalize_spaces=normalize_spaces)
@@ -4740,9 +4744,12 @@ def clean_container(
                     f"layer A text: removed={stats['removed_count']} replaced={stats['replaced_count']}"
                 )
                 text = text2
-        safe_write_text(dest, text)
+        # The signature goes back only after Layer A, which removes every other
+        # U+FEFF in the body (#442).
+        safe_write_text(dest, ("\ufeff" if bom else "") + text)
     elif fmt == "markdown":
-        text = data.decode("utf-8", errors="surrogateescape")
+        bom, raw_body = split_utf8_bom(data)
+        text = raw_body.decode("utf-8", errors="surrogateescape")
         text, actions = clean_markdown(text)
         if also_layer_a_text:
             text2, stats = clean_text(text, normalize_spaces=normalize_spaces)
@@ -4751,9 +4758,10 @@ def clean_container(
                     f"layer A text: removed={stats['removed_count']} replaced={stats['replaced_count']}"
                 )
                 text = text2
-        safe_write_text(dest, text)
+        safe_write_text(dest, ("\ufeff" if bom else "") + text)
     elif fmt == "latex":
-        text = data.decode("utf-8", errors="surrogateescape")
+        bom, raw_body = split_utf8_bom(data)
+        text = raw_body.decode("utf-8", errors="surrogateescape")
         text, actions = clean_latex(text)
         if also_layer_a_text:
             text2, stats = clean_text(text, normalize_spaces=normalize_spaces)
@@ -4762,7 +4770,7 @@ def clean_container(
                     f"layer A text: removed={stats['removed_count']} replaced={stats['replaced_count']}"
                 )
                 text = text2
-        safe_write_text(dest, text)
+        safe_write_text(dest, ("\ufeff" if bom else "") + text)
     else:
         raise ValueError(f"unsupported container format: {fmt}")
 
