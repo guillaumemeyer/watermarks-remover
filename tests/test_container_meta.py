@@ -1387,3 +1387,63 @@ def test_self_closing_xml_metadata_tags_do_not_swallow_epub_or_svg():
     assert b'<rect width="10" height="10"/>' in cleaned_svg
     assert b"Claude" not in cleaned_svg
     ET.fromstring(cleaned_svg)  # noqa: S314
+
+    svg_quoted = (
+        b'<svg xmlns="http://www.w3.org/2000/svg">'
+        b'<metadata data-note="/>"/>'
+        b'<rect width="10" height="10"/>'
+        b'<metadata data-note="/>">Claude</metadata>'
+        b"</svg>"
+    )
+    cleaned_svg_quoted, _actions = clean_svg(svg_quoted)
+    assert b'<rect width="10" height="10"/>' in cleaned_svg_quoted
+    assert b"Claude" not in cleaned_svg_quoted
+    ET.fromstring(cleaned_svg_quoted)  # noqa: S314
+
+    opf_quoted = (
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+        '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        '<dc:creator data-note="/>"/>'
+        "<dc:title>Kept Title</dc:title>"
+        '<dc:creator data-note="/>">Claude</dc:creator>'
+        "</metadata></package>"
+    )
+    cleaned_opf_quoted, _actions = _scrub_epub_opf(opf_quoted)
+    assert "Kept Title" in cleaned_opf_quoted
+    assert "Claude" not in cleaned_opf_quoted
+    ET.fromstring(cleaned_opf_quoted)  # noqa: S314
+
+
+def test_self_closing_xml_scanners_stay_linear_on_repeated_openers():
+    import time
+
+    from container_meta import _scrub_docx_text, _scrub_epub_opf
+
+    for payload in (
+        "<w:t " * 8000 + "/>",
+        "<w:t " * 8000 + "/></w:t>",
+        "<w:t " * 8000,
+    ):
+        t0 = time.perf_counter()
+        out, removed, replaced = _scrub_docx_text(payload)
+        elapsed = time.perf_counter() - t0
+        assert elapsed < 0.5, f"took {elapsed:.3f}s"
+        assert out == payload
+        assert removed == 0 and replaced == 0
+
+    for payload in (
+        "<dc:creator " * 8000 + "/>",
+        "<dc:creator " * 8000 + "/></dc:creator>",
+    ):
+        t0 = time.perf_counter()
+        out, _actions = _scrub_epub_opf(payload)
+        elapsed = time.perf_counter() - t0
+        assert elapsed < 0.5, f"took {elapsed:.3f}s"
+        assert out == payload
+
+    svg_flood = b"<metadata " * 8000 + b"/></metadata>"
+    t0 = time.perf_counter()
+    cleaned_svg, _actions = clean_svg(svg_flood)
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 0.5, f"took {elapsed:.3f}s"
+    assert cleaned_svg == svg_flood
