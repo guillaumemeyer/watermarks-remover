@@ -40,6 +40,55 @@ Source: [How Claude marks AI-generated content](https://support.claude.com/en/ar
 
 **Skill mapping:** same Layer B rewrite attacks (paraphrase / back-translate / structural) used in the literature against sampling watermarks.
 
+## Mistral / Keyrings + TextOrca (since 2026-12-02)
+
+- **Output marking, two layers:** a statistical text/speech **watermark** plus
+  signed **C2PA Content Credentials** on supported files (PDF, PNG, JPEG, WAV,
+  MP3, FLAC, …). Generated images use a third-party provider that adds its own
+  marking. Vibe marks eligible outputs always on, but the **Vibe CLI does not
+  watermark text**. Studio and the API are **off by default**; the API opts
+  in per request with `"watermarking": true`. OCR, speech-to-text, source code,
+  and uploaded content are not marked. Opus, PCM, and streamed speech carry the
+  watermark but no Content Credentials.
+- **Keyrings** (text watermark): distortion-free sampling. Each token is drawn
+  with the Gumbel-max trick using Gumbel noise from a secret PRF keyed on the
+  preceding tokens, so each step keeps the model's exact next-token law. A bank
+  of `L` keyrings × `m` keys samples one hidden keyring per request, restoring
+  diversity across repeated prompts; optional Gaussian-copula mixing trades a
+  little detection power for more diversity. Supports speculative decoding; the
+  guarantees are machine-checked in Lean 4 + Mathlib.
+- **TextOrca** (detector): returns a grounded conservative p-value (weighted
+  sum of exponentials with a closed-form tail), needs no calibration, and also
+  scores TextSeal outputs. Mistral reports 91–95% detection at 0.1% FPR on
+  256-token outputs, ahead of SynthID-Text, textGrain, and TextSeal-2 at matched
+  diversity cost.
+- **Verification:** `POST https://api.mistral.ai/v1/watermarking/detect` with a
+  text JSON body or one multipart `file` (exactly one, no other fields).
+  Returns `watermarked` and `metadata_valid` (each a string: `"true"`,
+  `"false"`, or empty/null when it does not apply) plus reasons. API key
+  required, not billed. The public page `https://mistral.ai/verify` checks a
+  file for both layers without a key; for text it reads only a PDF. The API
+  checks only Serverless and Private Cloud output — it cannot check self-hosted
+  content signed with your own keys.
+- **C2PA caveat:** generic C2PA tools may show Mistral Content Credentials as
+  "untrusted" when the signer is not on the C2PA trust list. That does not mean
+  the manifest is invalid; Mistral's own API trusts Mistral signatures. C2PA
+  tools read metadata only and cannot detect the watermark.
+- **Open-weight models:** watermarking is a property of the inference engine,
+  not the weights. Mistral implemented Keyrings in vLLM; other engines
+  (vLLM-Omni, SGLang) ship their own schemes.
+- **Removal mapping:** Layer B rewrite (paraphrase / back-translation /
+  structural) is the attack on the watermark; the container cleaners remove the
+  C2PA layer. Text under ~200 tokens and lightly edited text carry too little
+  signal to detect reliably, so a clean can "pass" without the mark actually
+  being gone. Use Mistral's detector before/after to measure, and report it as
+  a vendor oracle only for Mistral Serverless/Private Cloud output.
+
+Source: [Keyrings and TextOrca](https://mistral.ai/news/keyrings-textorca-watermark/),
+[content authenticity announcement](https://mistral.ai/news/content-authenticity/),
+[output-marking docs](https://docs.mistral.ai/resources/ai-act-output-marking),
+[API usage](https://docs.mistral.ai/inference/watermarking).
+
 ## OpenAI / ChatGPT
 
 - Public provenance often surfaces as **labels**, **C2PA / Content Credentials** on some media exports, and product UI disclosure — not a fully public text-sampling watermark spec comparable to SynthID-Text.
@@ -62,6 +111,7 @@ Source: [How Claude marks AI-generated content](https://support.claude.com/en/ar
 | --- | --- |
 | Claude | Non-Claude (local Ollama, other API) |
 | Gemini | Non-Gemini |
+| Mistral | Non-Mistral (local Ollama, other API) |
 | OpenAI | Non-OpenAI |
 | Unknown | Local open-weight if available |
 
