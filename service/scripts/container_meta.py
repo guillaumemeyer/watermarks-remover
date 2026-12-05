@@ -335,43 +335,48 @@ def _sniff_markup_format(data: bytes) -> str | None:
 
     Unknown-extension templates usually carry an inline SVG icon, so a bare
     ``b"svg"`` substring match misroutes ordinary HTML into the SVG cleaner
-    (#399). Walk past a BOM, XML declaration and comments, then decide from
-    the document root: an HTML doctype or HTML root tag stays HTML even when
-    an ``<svg>`` appears later in the document.
+    (#399). Walk past a BOM, processing instructions and comments, then decide
+    from the document root: an HTML doctype or HTML root tag stays HTML even
+    when an ``<svg>`` appears later in the document.
+
+    The prefix symbols are located in the original bytes, so a comment or
+    instruction that closes past the first 500 bytes is still skipped instead
+    of being mistaken for an unknown document (#399 review).
     """
-    head = data[:500].lower()
+    total = len(data)
     i = 0
-    limit = len(head)
-    while i < limit:
+    while i < total:
         for token in (b"\xef\xbb\xbf", b" ", b"\t", b"\r", b"\n"):
-            if head.startswith(token, i):
+            if data.startswith(token, i):
                 i += len(token)
                 break
         else:
-            if head.startswith(b"<?xml", i):
-                end = head.find(b"?>", i)
+            if data.startswith(b"<?", i):
+                end = data.find(b"?>", i)
                 if end == -1:
                     return None
                 i = end + 2
                 continue
-            if head.startswith(b"<!--", i):
-                end = head.find(b"-->", i)
+            if data.startswith(b"<!--", i):
+                end = data.find(b"-->", i)
                 if end == -1:
                     return None
                 i = end + 3
                 continue
             break
 
-    if head.startswith(b"<!doctype", i):
-        end = head.find(b">", i)
-        decl = head[i + 2 : end if end != -1 else limit]
+    head = data[i : i + 500].lower()
+
+    if head.startswith(b"<!doctype"):
+        end = head.find(b">")
+        decl = head[2 : end if end != -1 else len(head)]
         if b"svg" in decl:
             return "svg"
         if b"html" in decl:
             return "html"
         return None
 
-    match = re.match(rb"<([a-z][a-z0-9_:-]*)", head[i:])
+    match = re.match(rb"<([a-z][a-z0-9_:-]*)", head)
     if not match:
         return None
     tag = match.group(1).decode("ascii")

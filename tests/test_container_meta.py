@@ -1060,6 +1060,33 @@ def test_detect_container_format_rejects_bare_svg_substring():
     assert detect_container_format(Path("x"), b"<svgfoo></svgfoo>") == "unknown"
 
 
+def test_detect_container_format_svg_after_long_comment_is_svg():
+    # A comment that closes beyond the first 500 bytes must still be skipped,
+    # otherwise a genuine SVG root after it is refused (#399 review).
+    comment = b"<!-- " + b"svg padding " * 100 + b"-->\n"
+    assert len(comment) > 500
+    data = comment + b'<svg xmlns="http://www.w3.org/2000/svg"></svg>'
+    assert detect_container_format(Path("icon"), data) == "svg"
+
+
+def test_detect_container_format_svg_after_long_comment_html_root_is_html():
+    comment = b"<!-- " + b"svg padding " * 100 + b"-->\n"
+    data = comment + b"<div><svg></svg></div>"
+    assert detect_container_format(Path("page.hbs"), data) == "html"
+
+
+def test_detect_container_format_svg_after_processing_instruction_is_svg():
+    # A non-XML processing instruction before the root used to stop the walk
+    # and refuse a valid SVG (#399 review).
+    data = b'<?AdobeSVGViewer save="snapshot"?><svg xmlns="http://www.w3.org/2000/svg"></svg>'
+    assert detect_container_format(Path("icon"), data) == "svg"
+
+
+def test_detect_container_format_unclosed_processing_instruction_is_unknown():
+    assert detect_container_format(Path("x"), b'<?AdobeSVGViewer save="snapshot"') == "unknown"
+
+
+
 def test_clean_file_html_template_inline_svg_uses_html_pipeline(tmp_path: Path):
     page = tmp_path / "page.hbs"
     page.write_bytes(_HTML_WITH_INLINE_SVG)
