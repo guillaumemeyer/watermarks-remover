@@ -272,3 +272,52 @@ def test_clean_file_does_not_change_the_signature_state(tmp_path: Path, bom: boo
     result = _run_clean_file(path, "--in-place")
     assert result.returncode == 0, result.stderr
     assert path.read_bytes().startswith(BOM) is bom
+
+
+# --------------------------------------------------------------------------
+# inspect_file.py: the paired inspector has to agree with the clean
+# --------------------------------------------------------------------------
+
+
+def _run_inspect_file(path: Path, *extra: str):
+    import subprocess
+
+    return subprocess.run(
+        [sys.executable, "-I", str(SCRIPTS / "inspect_file.py"), str(path), *extra],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+
+
+def test_inspect_file_does_not_report_the_signature(tmp_path: Path):
+    # #442 review: clean keeps the BOM, so inspect must not flag it or the
+    # documented inspect -> clean -> inspect loop never reaches a clean result.
+    path = _write(tmp_path / "bom.ps1", 'Write-Host "Größe"\n', bom=True)
+    result = _run_inspect_file(path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "U+FEFF" not in result.stdout + result.stderr
+
+
+def test_inspect_file_still_reports_an_embedded_signature(tmp_path: Path):
+    path = _write(tmp_path / "inner.ps1", "Write-Host " + "\ufeff" + "b\n", bom=True)
+    result = _run_inspect_file(path)
+    assert result.returncode == 1
+    assert "U+FEFF" in result.stdout + result.stderr
+
+
+def test_layer_a_offsets_stay_file_relative_with_a_bom(tmp_path: Path):
+    # #442 review: the report indexes the file, not the stripped body.
+    for suffix, prefix in (("md", "# T\n\n"), ("html", "<p>"), ("tex", "")):
+        path = _write(tmp_path / f"body.{suffix}", prefix + "A" + ZWSP + "B\n", bom=True)
+        report = inspect_container(path)
+        hit = next(h for h in report.layer_a_hits if h["codepoint"] == "U+200B")
+        assert hit["sample_offsets"] == [len(prefix) + 2], (suffix, hit)
+
+
+def test_layer_a_offsets_are_untouched_without_a_bom(tmp_path: Path):
+    path = _write(tmp_path / "plain.md", "# T\n\nA" + ZWSP + "B\n", bom=False)
+    report = inspect_container(path)
+    hit = next(h for h in report.layer_a_hits if h["codepoint"] == "U+200B")
+    assert hit["sample_offsets"] == [6]

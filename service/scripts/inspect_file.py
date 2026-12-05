@@ -76,6 +76,12 @@ def main() -> int:
             allow_binary=args.force_text,
             advice=ROUTER_ADVICE,
         )
+        # A leading UTF-8 BOM is an encoding signature, not a carrier (#442).
+        # clean_file.py keeps it, so the paired inspector must not report it —
+        # otherwise inspect -> clean -> inspect never converges. A U+FEFF
+        # anywhere after offset 0 is still content and is still reported.
+        if text.startswith("\ufeff"):
+            text = text[1:]
         report = inspect_text(text, aggressive=args.aggressive)
         if args.json:
             emit_json({"kind": "text", "path": file_label, **report.to_dict()})

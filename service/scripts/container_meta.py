@@ -4590,6 +4590,13 @@ def inspect_container(
         ta = inspect_text(body).to_dict()
         layer_a_total = ta["suspicious_total"]
         layer_a_hits = ta["hits"]
+        if split_utf8_bom(data)[0]:
+            # sample_offsets index the stripped body; the file keeps the
+            # signature at offset 0, so add it back for the caller (#442
+            # review). Files without a signature keep their offsets.
+            for hit in layer_a_hits:
+                if hit.get("sample_offsets"):
+                    hit["sample_offsets"] = [o + 1 for o in hit["sample_offsets"]]
         for h in layer_a_hits:
             findings.append(f"layer-a: {h['codepoint']} {h['label']} x{h['count']} ({h['kind']})")
     elif fmt == "epub":
