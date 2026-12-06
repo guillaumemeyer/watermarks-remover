@@ -368,6 +368,38 @@ def test_animated_gif_and_webp_are_rejected_without_writing(tmp_path: Path) -> N
     assert not webp_dest.exists()
 
 
+def test_clean_image_rejects_animated_input_without_modifying_dest(tmp_path: Path) -> None:
+    pytest.importorskip("PIL")
+    pytest.importorskip("numpy")
+    from PIL import Image
+
+    f1 = Image.new("RGB", (8, 8), (10, 20, 30))
+    f2 = Image.new("RGB", (8, 8), (40, 50, 60))
+
+    gif_path = tmp_path / "anim_inplace.gif"
+    f1.save(
+        gif_path,
+        save_all=True,
+        append_images=[f2],
+        duration=100,
+        loop=0,
+        comment=b"AI-generated test metadata",
+    )
+    original_gif = gif_path.read_bytes()
+
+    with pytest.raises(ValueError, match="animated images are not supported"):
+        clean_image(gif_path, gif_path, remove_pixel="perturb")
+    assert gif_path.read_bytes() == original_gif
+
+    webp_path = tmp_path / "anim_inplace.webp"
+    f1.save(webp_path, save_all=True, append_images=[f2], duration=100, loop=0)
+    original_webp = webp_path.read_bytes()
+
+    with pytest.raises(ValueError, match="animated images are not supported"):
+        clean_image(webp_path, webp_path, remove_pixel="perturb")
+    assert webp_path.read_bytes() == original_webp
+
+
 def test_preserves_transparency_in_rgb_and_grayscale_png(tmp_path: Path) -> None:
     pytest.importorskip("PIL")
     np = pytest.importorskip("numpy")

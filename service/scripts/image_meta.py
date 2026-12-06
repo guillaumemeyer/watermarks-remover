@@ -2283,6 +2283,11 @@ def clean_image(
     else:
         raise ValueError(f"unsupported format: {fmt}")
 
+    if remove_pixel == "perturb":
+        from pixel_perturb import validate_input_image
+
+        validate_input_image(path)
+
     # Optional exiftool pass for residual tags
     safe_write_bytes(dest, cleaned)
     exiftool = which("exiftool")

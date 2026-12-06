@@ -70,6 +70,22 @@ def validate_params(
         )
 
 
+def validate_input_image(src: Path) -> None:
+    """Validate that ``src`` is a decodable, non-animated image when Pillow/numpy are available."""
+    if not is_available():
+        return
+
+    from PIL import Image
+
+    try:
+        with Image.open(src) as img:
+            img.load()
+            if getattr(img, "is_animated", False) or getattr(img, "n_frames", 1) > 1:
+                raise ValueError("animated images are not supported by pixel perturbation")
+    except (OSError, Image.DecompressionBombError, SyntaxError) as exc:
+        raise ValueError(f"failed to decode image for pixel perturbation: {exc}") from exc
+
+
 def _rgb_to_ycrcb(rgb: Any, np: Any) -> Any:
     """Convert float32 RGB [0, 255] to ITU-R BT.601 YCrCb."""
     r = rgb[:, :, 0]
