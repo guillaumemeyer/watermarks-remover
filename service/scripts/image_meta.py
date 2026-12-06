@@ -2286,7 +2286,7 @@ def clean_image(
     if remove_pixel == "perturb":
         from pixel_perturb import validate_input_image
 
-        validate_input_image(path)
+        validate_input_image(cleaned)
 
     # Optional exiftool pass for residual tags
     safe_write_bytes(dest, cleaned)

@@ -70,15 +70,16 @@ def validate_params(
         )
 
 
-def validate_input_image(src: Path) -> None:
+def validate_input_image(src: Path | bytes) -> None:
     """Validate that ``src`` is a decodable, non-animated image when Pillow/numpy are available."""
     if not is_available():
         return
 
     from PIL import Image
 
+    source: Path | io.BytesIO = io.BytesIO(src) if isinstance(src, (bytes, bytearray)) else src
     try:
-        with Image.open(src) as img:
+        with Image.open(source) as img:
             img.load()
             if getattr(img, "is_animated", False) or getattr(img, "n_frames", 1) > 1:
                 raise ValueError("animated images are not supported by pixel perturbation")

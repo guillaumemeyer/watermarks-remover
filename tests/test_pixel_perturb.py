@@ -400,6 +400,31 @@ def test_clean_image_rejects_animated_input_without_modifying_dest(tmp_path: Pat
     assert webp_path.read_bytes() == original_webp
 
 
+def test_clean_image_validates_cleaned_bytes_with_oversized_ztxt(tmp_path: Path) -> None:
+    pytest.importorskip("PIL")
+    pytest.importorskip("numpy")
+
+    ihdr = struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0)
+    raw = b"\x00" + b"\x80\x80\x80" * 2 + b"\x00" + b"\x80\x80\x80" * 2
+    idat = zlib.compress(raw)
+    # 1,048,577-byte decompressed zTXt exceeds Pillow's MAX_TEXT_CHUNK (1 MiB).
+    oversized_ztxt = b"parameters\x00\x00" + zlib.compress(b"A" * (1024 * 1024 + 1))
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"zTXt", oversized_ztxt)
+        + _png_chunk(b"IDAT", idat)
+        + _png_chunk(b"IEND", b"")
+    )
+    src = tmp_path / "oversized_ztxt.png"
+    src.write_bytes(png_bytes)
+    dest = tmp_path / "oversized_ztxt_cleaned.png"
+
+    res = clean_image(src, dest, remove_pixel="perturb", perturb_seed=3)
+    assert res["pixel_removal"]["available"] is True
+    assert res["still_has_ai_metadata"] is False
+
+
 def test_preserves_transparency_in_rgb_and_grayscale_png(tmp_path: Path) -> None:
     pytest.importorskip("PIL")
     np = pytest.importorskip("numpy")
