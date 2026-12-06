@@ -13,9 +13,12 @@ import io
 from pathlib import Path
 from typing import Any
 
+from common import safe_write_bytes
+
 NOISE_MODES = ("luminance_grain", "gaussian", "none")
 DITHER_MODES = ("bayer", "floyd_steinberg", "none")
 REENCODE_FORMATS = ("png", "jpeg", "webp")
+MAX_REENCODE_PASSES = 10
 
 _BAYER_4X4_LIST = [
     [0, 8, 2, 10],
@@ -61,8 +64,10 @@ def validate_params(
         )
     if not 1 <= reencode_quality <= 100:
         raise ValueError(f"reencode_quality must be in [1, 100], got {reencode_quality}")
-    if reencode_passes < 1:
-        raise ValueError(f"reencode_passes must be >= 1, got {reencode_passes}")
+    if not 1 <= reencode_passes <= MAX_REENCODE_PASSES:
+        raise ValueError(
+            f"reencode_passes must be in [1, {MAX_REENCODE_PASSES}], got {reencode_passes}"
+        )
 
 
 def _rgb_to_ycrcb(rgb: Any, np: Any) -> Any:
@@ -256,15 +261,25 @@ def run_perturb_clean(
     import numpy as np
     from PIL import Image, ImageOps, PngImagePlugin
 
-    with Image.open(src) as img:
-        img.load()
-        oriented = ImageOps.exif_transpose(img)
-        has_alpha = oriented.mode in ("RGBA", "LA") or (
-            oriented.mode == "P" and "transparency" in oriented.info
-        )
-        fmt = (reencode_format or _infer_reencode_format(dest, img.format)).lower()
-        alpha = oriented.convert("RGBA").getchannel("A") if has_alpha and fmt != "jpeg" else None
-        rgb_img = oriented.convert("RGB")
+    try:
+        with Image.open(src) as img:
+            img.load()
+            if getattr(img, "is_animated", False) or getattr(img, "n_frames", 1) > 1:
+                raise ValueError("animated images are not supported by pixel perturbation")
+            oriented = ImageOps.exif_transpose(img)
+            has_alpha = oriented.mode in ("RGBA", "LA", "PA") or (
+                oriented.mode in ("P", "RGB", "L") and "transparency" in oriented.info
+            )
+            fmt = (reencode_format or _infer_reencode_format(dest, img.format)).lower()
+            if has_alpha and fmt != "jpeg":
+                rgba = oriented.convert("RGBA")
+                alpha = rgba.getchannel("A")
+                rgb_img = rgba.convert("RGB")
+            else:
+                alpha = None
+                rgb_img = oriented.convert("RGB")
+    except (OSError, Image.DecompressionBombError, SyntaxError) as exc:
+        raise ValueError(f"failed to decode image for pixel perturbation: {exc}") from exc
 
     rng = np.random.default_rng(seed)
     rgb_arr = np.array(rgb_img, dtype=np.float32)
@@ -315,7 +330,9 @@ def run_perturb_clean(
     else:
         save_kwargs = {"format": "PNG", "pnginfo": PngImagePlugin.PngInfo(), "optimize": True}
 
-    reencoded.save(dest, **save_kwargs)
+    buffer = io.BytesIO()
+    reencoded.save(buffer, **save_kwargs)
+    safe_write_bytes(dest, buffer.getvalue())
 
     return {
         "available": True,

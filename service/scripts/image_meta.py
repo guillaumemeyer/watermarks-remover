@@ -2247,6 +2247,22 @@ def clean_image(
     perturb_webp_lossless: bool = False,
     perturb_seed: int | None = None,
 ) -> dict[str, Any]:
+    if remove_pixel == "perturb":
+        from pixel_perturb import validate_params
+
+        validate_params(
+            noise_mode=perturb_noise_mode,
+            noise_sigma=perturb_noise_sigma,
+            chroma_noise_ratio=perturb_chroma_noise_ratio,
+            dither_mode=perturb_dither_mode,
+            dither_strength=perturb_dither_strength,
+            reencode_format=perturb_reencode_format,
+            reencode_quality=perturb_reencode_quality,
+            reencode_passes=perturb_reencode_passes,
+        )
+    elif remove_pixel is not None and remove_pixel not in ("ctrlregen", "diffusion"):
+        raise ValueError(f"unknown pixel remover: {remove_pixel}")
+
     synthid_before = run_synthid_score(path, synthid_dir)
     data = path.read_bytes()
     fmt = detect_format(data)
@@ -2382,7 +2398,7 @@ def clean_image(
     return {
         "input": str(path),
         "output": str(dest),
-        "format": fmt,
+        "format": after.format,
         "actions": actions,
         "bytes_in": len(data),
         "bytes_out": dest.stat().st_size,

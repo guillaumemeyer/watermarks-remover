@@ -168,7 +168,7 @@ def main() -> int:
         "--perturb-reencode-passes",
         type=int,
         default=1,
-        help="Number of in-memory re-encode passes (default: 1)",
+        help="Number of in-memory re-encode passes in [1, 10] (default: 1)",
     )
     p.add_argument(
         "--perturb-seed",

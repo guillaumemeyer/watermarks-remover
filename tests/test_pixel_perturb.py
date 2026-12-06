@@ -83,6 +83,28 @@ def test_validate_params_rejects_invalid_values() -> None:
             reencode_quality=92,
             reencode_passes=0,
         )
+    with pytest.raises(ValueError, match="reencode_passes"):
+        pixel_perturb.validate_params(
+            noise_mode="none",
+            noise_sigma=0.0,
+            chroma_noise_ratio=0.0,
+            dither_mode="none",
+            dither_strength=0.0,
+            reencode_format="png",
+            reencode_quality=92,
+            reencode_passes=pixel_perturb.MAX_REENCODE_PASSES + 1,
+        )
+    # Upper bound itself is accepted.
+    pixel_perturb.validate_params(
+        noise_mode="none",
+        noise_sigma=0.0,
+        chroma_noise_ratio=0.0,
+        dither_mode="none",
+        dither_strength=0.0,
+        reencode_format="png",
+        reencode_quality=92,
+        reencode_passes=pixel_perturb.MAX_REENCODE_PASSES,
+    )
 
 
 def test_run_perturb_clean_unavailable_gracefully(
@@ -253,3 +275,160 @@ def test_server_clean_image_with_perturb() -> None:
     assert resp["ok"] is True
     assert resp["report"]["pixel_removal"]["available"] is True
     assert resp["report"]["pixel_removal"]["seed"] == 99
+
+
+def test_clean_image_validates_perturb_before_writing_dest(tmp_path: Path) -> None:
+    original = _minimal_png_with_text("parameters", "Steps: 20")
+    target = tmp_path / "inplace.png"
+    target.write_bytes(original)
+
+    with pytest.raises(ValueError, match="noise_sigma"):
+        clean_image(
+            target,
+            target,
+            remove_pixel="perturb",
+            perturb_noise_sigma=30.0,
+        )
+    # Destination must remain byte-identical when validation fails.
+    assert target.read_bytes() == original
+
+
+def test_clean_image_and_server_report_final_reencoded_format(tmp_path: Path) -> None:
+    pytest.importorskip("PIL")
+    pytest.importorskip("numpy")
+
+    raw = _minimal_png_with_text("parameters", "Steps: 20")
+    src = tmp_path / "in.png"
+    src.write_bytes(raw)
+    dest = tmp_path / "out.png"
+
+    res = clean_image(
+        src,
+        dest,
+        remove_pixel="perturb",
+        perturb_reencode_format="jpeg",
+        perturb_seed=5,
+    )
+    assert res["format"] == "jpeg"
+    assert dest.read_bytes()[:2] == b"\xff\xd8"
+
+    options = server._parse_clean_options(
+        {
+            "remove_pixel": "perturb",
+            "perturb_reencode_format": "jpeg",
+            "perturb_seed": 5,
+        }
+    )
+    resp = server._clean_payload(raw, "in.png", options)
+    assert resp["ok"] is True
+    assert resp["report"]["format"] == "jpeg"
+
+
+def test_decode_failure_raises_value_error_for_batch_contract(tmp_path: Path) -> None:
+    pytest.importorskip("PIL")
+    pytest.importorskip("numpy")
+
+    bad = tmp_path / "signature_only.png"
+    bad.write_bytes(b"\x89PNG\r\n\x1a\n")
+    dest = tmp_path / "out.png"
+
+    with pytest.raises(ValueError, match="failed to decode image"):
+        pixel_perturb.run_perturb_clean(bad, dest)
+
+    with pytest.raises(ValueError, match="failed to decode image"):
+        server._clean_payload(
+            b"\x89PNG\r\n\x1a\n",
+            "signature_only.png",
+            server._parse_clean_options({"remove_pixel": "perturb"}),
+        )
+
+
+def test_animated_gif_and_webp_are_rejected_without_writing(tmp_path: Path) -> None:
+    pytest.importorskip("PIL")
+    pytest.importorskip("numpy")
+    from PIL import Image
+
+    f1 = Image.new("RGB", (8, 8), (10, 20, 30))
+    f2 = Image.new("RGB", (8, 8), (40, 50, 60))
+
+    gif_path = tmp_path / "anim.gif"
+    f1.save(gif_path, save_all=True, append_images=[f2], duration=100, loop=0)
+    gif_dest = tmp_path / "anim_out.gif"
+
+    with pytest.raises(ValueError, match="animated images are not supported"):
+        pixel_perturb.run_perturb_clean(gif_path, gif_dest)
+    assert not gif_dest.exists()
+
+    webp_path = tmp_path / "anim.webp"
+    f1.save(webp_path, save_all=True, append_images=[f2], duration=100, loop=0)
+    webp_dest = tmp_path / "anim_out.webp"
+
+    with pytest.raises(ValueError, match="animated images are not supported"):
+        pixel_perturb.run_perturb_clean(webp_path, webp_dest)
+    assert not webp_dest.exists()
+
+
+def test_preserves_transparency_in_rgb_and_grayscale_png(tmp_path: Path) -> None:
+    pytest.importorskip("PIL")
+    np = pytest.importorskip("numpy")
+    from PIL import Image
+
+    # RGB PNG with tRNS color-key transparency.
+    rgb_arr = np.full((8, 8, 3), 100, dtype=np.uint8)
+    rgb_arr[:4, :, :] = (10, 20, 30)
+    rgb_src = tmp_path / "rgb_trns.png"
+    Image.fromarray(rgb_arr, mode="RGB").save(rgb_src, transparency=(10, 20, 30))
+    rgb_dest = tmp_path / "rgb_trns_out.png"
+
+    pixel_perturb.run_perturb_clean(rgb_src, rgb_dest, seed=11)
+    with Image.open(rgb_dest) as out_img:
+        assert out_img.mode == "RGBA"
+        alpha = np.array(out_img)[:, :, 3]
+        assert np.all(alpha[:4, :] == 0)
+        assert np.all(alpha[4:, :] == 255)
+
+    # Grayscale (L) PNG with tRNS transparency.
+    l_arr = np.full((8, 8), 180, dtype=np.uint8)
+    l_arr[:4, :] = 15
+    l_src = tmp_path / "l_trns.png"
+    Image.fromarray(l_arr, mode="L").save(l_src, transparency=15)
+    l_dest = tmp_path / "l_trns_out.png"
+
+    pixel_perturb.run_perturb_clean(l_src, l_dest, seed=11)
+    with Image.open(l_dest) as out_img:
+        assert out_img.mode == "RGBA"
+        alpha = np.array(out_img)[:, :, 3]
+        assert np.all(alpha[:4, :] == 0)
+        assert np.all(alpha[4:, :] == 255)
+
+
+def test_failed_save_does_not_truncate_existing_destination(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("PIL")
+    pytest.importorskip("numpy")
+    from PIL import Image
+
+    src = tmp_path / "src.png"
+    src.write_bytes(_minimal_png_with_text("parameters", "Steps: 20"))
+    dest = tmp_path / "dest.png"
+    sentinel = b"EXISTING-VALID-OUTPUT-BYTES"
+    dest.write_bytes(sentinel)
+
+    original_save = Image.Image.save
+    call_count = 0
+
+    def failing_final_save(self: Image.Image, fp: object, *args: object, **kwargs: object) -> None:
+        nonlocal call_count
+        call_count += 1
+        # First save is inside _reencode_in_memory; second is the final encode.
+        if call_count >= 2:
+            raise OSError("simulated encode failure")
+        original_save(self, fp, *args, **kwargs)
+
+    monkeypatch.setattr(Image.Image, "save", failing_final_save)
+
+    with pytest.raises(OSError, match="simulated encode failure"):
+        pixel_perturb.run_perturb_clean(src, dest, reencode_passes=1, seed=1)
+
+    assert dest.read_bytes() == sentinel
