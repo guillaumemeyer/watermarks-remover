@@ -41,6 +41,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import importlib.util
 import json
 import os
 import subprocess
@@ -117,6 +118,16 @@ ALLOWED_CLEAN_OPTIONS = {
     "clean_attachments": str,
     "style": str,
     "strategy": str,
+    "perturb_noise_mode": str,
+    "perturb_noise_sigma": (int, float),
+    "perturb_chroma_noise_ratio": (int, float),
+    "perturb_dither_mode": str,
+    "perturb_dither_strength": (int, float),
+    "perturb_reencode_format": str,
+    "perturb_reencode_quality": int,
+    "perturb_reencode_passes": int,
+    "perturb_webp_lossless": bool,
+    "perturb_seed": int,
 }
 
 # Default Layer B strategy loaded from the strategy config file (overridable by
@@ -209,6 +220,10 @@ def capabilities() -> dict[str, Any]:
         "pixel_backends": {
             "ctrlregen": bool(os.environ.get("NOAI_WATERMARK_DIR")),
             "diffusion": bool(os.environ.get("MARKDIFFUSION_DIR")),
+            "perturb": (
+                importlib.util.find_spec("PIL") is not None
+                and importlib.util.find_spec("numpy") is not None
+            ),
         },
         "scorers": {
             "synthid": bool(os.environ.get("REVERSE_SYNTHID_DIR")),
@@ -353,6 +368,10 @@ def _clean_request_schema() -> dict[str, Any]:
     for key, kind in ALLOWED_CLEAN_OPTIONS.items():
         if kind is bool:
             options[key] = _schema(type="boolean")
+        elif kind is int:
+            options[key] = _schema(type="integer")
+        elif kind == (int, float):
+            options[key] = _schema(type="number")
         else:
             options[key] = _schema(type="string")
     return _file_request(
@@ -485,7 +504,8 @@ _OPENAPI_PATHS: dict[str, dict[str, Any]] = {
                         "pixel_backends": _schema(
                             type="object",
                             properties={
-                                k: _schema(type="boolean") for k in ("ctrlregen", "diffusion")
+                                k: _schema(type="boolean")
+                                for k in ("ctrlregen", "diffusion", "perturb")
                             },
                         ),
                         "scorers": _schema(
@@ -915,8 +935,16 @@ def _parse_clean_options(options: Any) -> dict[str, Any]:
         if key not in ALLOWED_CLEAN_OPTIONS:
             raise ValueError(f"unknown option: {key}")
         expected_type = ALLOWED_CLEAN_OPTIONS[key]
-        if not isinstance(value, expected_type):
-            type_name = "boolean" if expected_type is bool else "string"
+        is_numeric = expected_type is int or expected_type == (int, float)
+        if (is_numeric and isinstance(value, bool)) or not isinstance(value, expected_type):
+            if expected_type is bool:
+                type_name = "boolean"
+            elif expected_type is int:
+                type_name = "integer"
+            elif expected_type == (int, float):
+                type_name = "number"
+            else:
+                type_name = "string"
             raise ValueError(f"option {key!r} must be a {type_name}")
     # An unrecognised deep_images value used to fall back to "auto", which turns
     # a request for lossless cleaning into one that may recompress. Reject it
@@ -1282,13 +1310,30 @@ def _clean_payload(data: bytes, name: str, options: dict[str, Any]) -> dict[str,
             if "strip_all_metadata" in options:
                 strip_all = bool(options["strip_all_metadata"])
             remove_pixel = options.get("remove_pixel")
-            if remove_pixel not in (None, "ctrlregen", "diffusion"):
-                raise ValueError("remove_pixel must be one of: ctrlregen, diffusion")
+            if remove_pixel not in (None, "ctrlregen", "diffusion", "perturb"):
+                raise ValueError("remove_pixel must be one of: ctrlregen, diffusion, perturb")
+            perturb_kwargs: dict[str, Any] = {}
+            if remove_pixel == "perturb":
+                for key in (
+                    "perturb_noise_mode",
+                    "perturb_noise_sigma",
+                    "perturb_chroma_noise_ratio",
+                    "perturb_dither_mode",
+                    "perturb_dither_strength",
+                    "perturb_reencode_format",
+                    "perturb_reencode_quality",
+                    "perturb_reencode_passes",
+                    "perturb_webp_lossless",
+                    "perturb_seed",
+                ):
+                    if key in options and options[key] is not None:
+                        perturb_kwargs[key] = options[key]
             result = clean_image(
                 src,
                 dest,
                 strip_all_metadata=strip_all,
                 remove_pixel=remove_pixel,
+                **perturb_kwargs,
             )
             if bool(options.get("detect_before")) and result.get("synthid_before") is None:
                 result["synthid_before"] = run_synthid_score(src)

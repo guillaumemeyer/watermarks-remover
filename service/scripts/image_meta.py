@@ -2236,6 +2236,16 @@ def clean_image(
     markdiffusion_steps: int = 50,
     markdiffusion_device: str | None = None,
     markdiffusion_timeout: int = 3600,
+    perturb_noise_mode: str = "luminance_grain",
+    perturb_noise_sigma: float = 1.8,
+    perturb_chroma_noise_ratio: float = 0.35,
+    perturb_dither_mode: str = "bayer",
+    perturb_dither_strength: float = 0.015,
+    perturb_reencode_format: str | None = None,
+    perturb_reencode_quality: int = 92,
+    perturb_reencode_passes: int = 1,
+    perturb_webp_lossless: bool = False,
+    perturb_seed: int | None = None,
 ) -> dict[str, Any]:
     synthid_before = run_synthid_score(path, synthid_dir)
     data = path.read_bytes()
@@ -2320,6 +2330,33 @@ def clean_image(
                 actions.append(
                     "DiffusionPurification pixel removal skipped: "
                     f"{pixel_removal.get('error', 'unknown error')}"
+                )
+        elif remove_pixel == "perturb":
+            from pixel_perturb import run_perturb_clean
+
+            pixel_removal = run_perturb_clean(
+                dest,
+                dest,
+                noise_mode=perturb_noise_mode,
+                noise_sigma=perturb_noise_sigma,
+                chroma_noise_ratio=perturb_chroma_noise_ratio,
+                dither_mode=perturb_dither_mode,
+                dither_strength=perturb_dither_strength,
+                reencode_format=perturb_reencode_format,
+                reencode_quality=perturb_reencode_quality,
+                reencode_passes=perturb_reencode_passes,
+                webp_lossless=perturb_webp_lossless,
+                seed=perturb_seed,
+            )
+            if pixel_removal.get("available"):
+                actions.append(
+                    f"Pixel perturbation ({perturb_noise_mode} sigma={perturb_noise_sigma}, "
+                    f"dither={perturb_dither_mode}, "
+                    f"reencode={pixel_removal.get('reencode_format')})"
+                )
+            else:
+                actions.append(
+                    f"Pixel perturbation skipped: {pixel_removal.get('error', 'unknown error')}"
                 )
         else:
             raise ValueError(f"unknown pixel remover: {remove_pixel}")
