@@ -37,11 +37,12 @@ def main() -> int:
     )
     p.add_argument(
         "--remove-pixel",
-        choices=["ctrlregen", "diffusion"],
+        choices=["ctrlregen", "diffusion", "perturb"],
         default=None,
         help="Run optional pixel-watermark removal after metadata cleaning "
         "(ctrlregen = CtrlRegen regeneration; diffusion = MarkDiffusion "
-        "DiffusionPurification regeneration)",
+        "DiffusionPurification regeneration; perturb = lightweight grain, "
+        "dithering, and clean codec re-encoding)",
     )
     p.add_argument(
         "--ctrlregen-dir",
@@ -121,6 +122,60 @@ def main() -> int:
         default=3600,
         help="Purification subprocess timeout in seconds (default: 3600)",
     )
+    p.add_argument(
+        "--perturb-noise-mode",
+        choices=["luminance_grain", "gaussian", "none"],
+        default="luminance_grain",
+        help="Noise mode for --remove-pixel perturb (default: luminance_grain)",
+    )
+    p.add_argument(
+        "--perturb-noise-sigma",
+        type=float,
+        default=1.8,
+        help="Noise sigma in [0, 25] for --remove-pixel perturb (default: 1.8)",
+    )
+    p.add_argument(
+        "--perturb-chroma-noise-ratio",
+        type=float,
+        default=0.35,
+        help="Chroma noise ratio in [0, 1] for luminance_grain (default: 0.35)",
+    )
+    p.add_argument(
+        "--perturb-dither-mode",
+        choices=["bayer", "floyd_steinberg", "none"],
+        default="bayer",
+        help="Dithering mode for --remove-pixel perturb (default: bayer)",
+    )
+    p.add_argument(
+        "--perturb-dither-strength",
+        type=float,
+        default=0.015,
+        help="Dither strength in [0, 0.25] for --remove-pixel perturb (default: 0.015)",
+    )
+    p.add_argument(
+        "--perturb-reencode-format",
+        choices=["png", "jpeg", "webp"],
+        default=None,
+        help="Output codec for --remove-pixel perturb (default: match image format)",
+    )
+    p.add_argument(
+        "--perturb-reencode-quality",
+        type=int,
+        default=92,
+        help="JPEG/WebP quality in [1, 100] for --remove-pixel perturb (default: 92)",
+    )
+    p.add_argument(
+        "--perturb-reencode-passes",
+        type=int,
+        default=1,
+        help="Number of in-memory re-encode passes in [1, 10] (default: 1)",
+    )
+    p.add_argument(
+        "--perturb-seed",
+        type=int,
+        default=None,
+        help="Optional RNG seed for deterministic --remove-pixel perturb",
+    )
     args = p.parse_args()
 
     if not args.path.is_file():
@@ -159,6 +214,15 @@ def main() -> int:
             markdiffusion_steps=args.markdiffusion_steps,
             markdiffusion_device=args.markdiffusion_device,
             markdiffusion_timeout=args.markdiffusion_timeout,
+            perturb_noise_mode=args.perturb_noise_mode,
+            perturb_noise_sigma=args.perturb_noise_sigma,
+            perturb_chroma_noise_ratio=args.perturb_chroma_noise_ratio,
+            perturb_dither_mode=args.perturb_dither_mode,
+            perturb_dither_strength=args.perturb_dither_strength,
+            perturb_reencode_format=args.perturb_reencode_format,
+            perturb_reencode_quality=args.perturb_reencode_quality,
+            perturb_reencode_passes=args.perturb_reencode_passes,
+            perturb_seed=args.perturb_seed,
         )
     except Exception as e:
         eprint(f"error: {e}")
@@ -189,15 +253,15 @@ def main() -> int:
                 f"(watermarked: {label})"
             )
         if pr is not None:
+            engines = {
+                "ctrlregen": "CtrlRegen",
+                "diffusion": "DiffusionPurification",
+                "perturb": "PixelPerturb",
+            }
+            engine = engines.get(args.remove_pixel or "", "PixelRemoval")
             if pr.get("available"):
-                engine = (
-                    "CtrlRegen" if args.remove_pixel == "ctrlregen" else "DiffusionPurification"
-                )
                 eprint(f"{engine}: removed on {pr.get('device', 'unknown device')}")
             else:
-                engine = (
-                    "CtrlRegen" if args.remove_pixel == "ctrlregen" else "DiffusionPurification"
-                )
                 eprint(f"{engine}: unavailable: {pr.get('error', 'unknown error')}")
         if residual:
             eprint("warning: residual C2PA/AI signals may remain")

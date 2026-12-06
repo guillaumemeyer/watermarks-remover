@@ -67,7 +67,8 @@ Reports which optional tools are available server-side (`c2patool`, `exiftool`,
 `scorers.synthid_http`), text-watermark detectors
 (`text_detectors.markllm`,
 `text_detectors.claude-text`), and which heavy backends are configured
-(`pixel_backends.ctrlregen`, `pixel_backends.diffusion`, `harnesses.markllm`).
+(`pixel_backends.ctrlregen`, `pixel_backends.diffusion`,
+`pixel_backends.perturb`, `harnesses.markllm`).
 **Drive your advice from this**: only recommend pixel removal / SynthID
 scoring / vendor detection when the service reports the backend present.
 
@@ -96,7 +97,9 @@ clients.
 
 `options` accepted by `/clean`: `nfkc`, `aggressive_homoglyphs` (text),
 `keep_non_ai_metadata`, `strip_all_metadata`, `remove_pixel` (`ctrlregen` |
-`diffusion`) (images and video), `also_layer_a_text` (containers), `deep_images`
+`diffusion` | `perturb` — `perturb` is image-only, requires `Pillow` + `numpy`,
+must be selected explicitly, and alters pixels via subtle grain, dithering, and
+optional lossy re-encoding; `ctrlregen`/`diffusion` also apply to video), `also_layer_a_text` (containers), `deep_images`
 (`auto` | `always` | `lossless` | `never`, PDF: how hard to chase metadata
 carried inside embedded images; anything else is rejected), `clean_attachments`
 (`auto` | `always` | `never`, PDF: how hard to chase metadata inside embedded
