@@ -245,6 +245,12 @@ self-contained skill for authorized manuscripts, documentation, and web
 copy. It excludes image, C2PA, service, and external-model tooling, and runs
 its own vendored Layer A scripts instead of calling the service.
 
+Try deterministic Unicode text cleanup: paste your own text, press Enter, then Ctrl+D twice.
+
+Run it now, within your browser:
+
+[![Run now](https://env.now/badges/run-now.svg)](https://env.now/bash+python/gh/guillaumemeyer/watermarks-remover?entrypoint=skills/clean-user-facing-text/scripts/clean_text.py)
+
 ```bash
 python3 install_skill.py --skill clean-user-facing-text --target claude-code
 python3 install_skill.py --skill clean-user-facing-text --target cursor
