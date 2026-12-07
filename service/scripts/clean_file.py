@@ -16,6 +16,8 @@ from common import (
     ROUTER_ADVICE,
     backup_path,
     cleaned_path,
+    decode_utf8_bom,
+    encode_utf8_bom,
     eprint,
     guard_binary,
     result_has_changes,
@@ -169,13 +171,13 @@ def main() -> int:
         dest = args.output or cleaned_path(args.path)
 
     if kind == "text":
-        text = raw.decode("utf-8", errors="surrogateescape")
+        text, has_bom = decode_utf8_bom(raw)
         cleaned, stats = clean_text(
             text,
             nfkc=args.nfkc,
             aggressive_homoglyphs=args.aggressive_homoglyphs,
         )
-        cleaned_bytes = cleaned.encode("utf-8", errors="surrogateescape")
+        cleaned_bytes = encode_utf8_bom(cleaned, bom=has_bom)
         changed = cleaned_bytes != raw
         if args.in_place and args.path.is_symlink():
             # Refuse before backup_path can copy through the symlink and leave
@@ -189,7 +191,7 @@ def main() -> int:
                 )
         if not (args.in_place and not changed):
             dest.parent.mkdir(parents=True, exist_ok=True)
-            safe_write_text(dest, cleaned)
+            safe_write_text(dest, cleaned, bom=has_bom)
         result = {
             "kind": "text",
             "input": str(args.path),
