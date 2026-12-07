@@ -17,6 +17,7 @@ from common import (
     backup_path,
     cleaned_path,
     decode_utf8_bom,
+    encode_utf8_bom,
     eprint,
     guard_binary,
     result_has_changes,
@@ -149,7 +150,7 @@ def main() -> int:
         if args.no_backup:
             src = args.path
             dest = args.path
-        else:
+        elif kind != "text":
             bak, created = backup_path(args.path)
             if not created and not args.quiet:
                 eprint(
@@ -159,6 +160,11 @@ def main() -> int:
             # (pre-clean) bytes; process the current file so an already-clean
             # destination is not reported as modified against a stale .bak.
             src = bak if created else args.path
+            dest = args.path
+        else:
+            # Text cleaning is computed from the in-memory input below, so its
+            # backup can wait until the output is known to differ.
+            src = args.path
             dest = args.path
     else:
         src = args.path
@@ -171,25 +177,40 @@ def main() -> int:
             nfkc=args.nfkc,
             aggressive_homoglyphs=args.aggressive_homoglyphs,
         )
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        safe_write_text(dest, cleaned, bom=has_bom)
+        cleaned_bytes = encode_utf8_bom(cleaned, bom=has_bom)
+        changed = cleaned_bytes != raw
+        if args.in_place and args.path.is_symlink():
+            # Refuse before backup_path can copy through the symlink and leave
+            # a sidecar behind when the later write helper rejects the path.
+            raise OSError(f"refusing to write through symlink: {dest}")
+        if args.in_place and changed and not args.no_backup:
+            bak, created = backup_path(args.path)
+            if not created and not args.quiet:
+                eprint(
+                    f"backup {bak} already exists from an earlier run; keeping the original backup"
+                )
+        if not (args.in_place and not changed):
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            safe_write_text(dest, cleaned, bom=has_bom)
         result = {
             "kind": "text",
             "input": str(args.path),
             "output": str(dest),
             "stats": stats,
-            "changed": bool(stats["removed_count"] or stats["replaced_count"]),
+            "changed": changed,
         }
-        changed = stats["removed_count"] or stats["replaced_count"]
         should_report = not args.quiet or changed
         if args.json:
             if should_report:
                 print(json.dumps(result, indent=2, ensure_ascii=False))
         else:
             if should_report:
-                eprint(
-                    f"wrote {dest} removed={stats['removed_count']} replaced={stats['replaced_count']}"
-                )
+                if args.in_place and not changed:
+                    eprint(f"already clean {dest}")
+                else:
+                    eprint(
+                        f"wrote {dest} removed={stats['removed_count']} replaced={stats['replaced_count']}"
+                    )
         return 0
 
     if kind == "image":
