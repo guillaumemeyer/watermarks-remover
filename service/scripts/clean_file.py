@@ -32,6 +32,11 @@ def main() -> int:
     p.add_argument("path", type=Path)
     p.add_argument("-o", "--output", type=Path)
     p.add_argument("--in-place", action="store_true")
+    p.add_argument(
+        "--no-backup",
+        action="store_true",
+        help="In-place: do not write a .bak copy before modifying the file",
+    )
     p.add_argument("--json", action="store_true")
     p.add_argument("--nfkc", action="store_true", help="Text: NFKC normalize")
     p.add_argument(
@@ -135,8 +140,15 @@ def main() -> int:
             advice=ROUTER_ADVICE,
         )
 
+    if args.no_backup and not args.in_place:
+        eprint("refusing --no-backup without --in-place")
+        return 2
+
     if args.in_place:
-        if kind != "text":
+        if args.no_backup:
+            src = args.path
+            dest = args.path
+        elif kind != "text":
             bak, created = backup_path(args.path)
             if not created and not args.quiet:
                 eprint(
@@ -146,11 +158,12 @@ def main() -> int:
             # (pre-clean) bytes; process the current file so an already-clean
             # destination is not reported as modified against a stale .bak.
             src = bak if created else args.path
+            dest = args.path
         else:
             # Text cleaning is computed from the in-memory input below, so its
             # backup can wait until the output is known to differ.
             src = args.path
-        dest = args.path
+            dest = args.path
     else:
         src = args.path
         dest = args.output or cleaned_path(args.path)
@@ -168,7 +181,7 @@ def main() -> int:
             # Refuse before backup_path can copy through the symlink and leave
             # a sidecar behind when the later write helper rejects the path.
             raise OSError(f"refusing to write through symlink: {dest}")
-        if args.in_place and changed:
+        if args.in_place and changed and not args.no_backup:
             bak, created = backup_path(args.path)
             if not created and not args.quiet:
                 eprint(
@@ -210,7 +223,7 @@ def main() -> int:
             return 1
         is_changed = (
             (src.read_bytes() != dest.read_bytes())
-            if (src.is_file() and dest.is_file())
+            if (src != dest and src.is_file() and dest.is_file())
             else result_has_changes(result)
         )
         result = {"kind": "image", "changed": is_changed, **result}
@@ -246,7 +259,7 @@ def main() -> int:
             return 1
         is_changed = (
             (src.read_bytes() != dest.read_bytes())
-            if (src.is_file() and dest.is_file())
+            if (src != dest and src.is_file() and dest.is_file())
             else result_has_changes(result)
         )
         result = {"kind": "av", "changed": is_changed, **result}
@@ -283,7 +296,7 @@ def main() -> int:
         return 1
     is_changed = (
         (src.read_bytes() != dest.read_bytes())
-        if (src.is_file() and dest.is_file())
+        if (src != dest and src.is_file() and dest.is_file())
         else result_has_changes(result)
     )
     result = {"kind": "container", "changed": is_changed, **result}

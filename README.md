@@ -21,7 +21,7 @@ Agent skill + stdlib Python service to strip **multi-vendor AI provenance marks*
 | **B** | Statistical (token-sampling) text watermarks | Agent rewrite + optional `rewrite_text.py` hook |
 | **Files** | C2PA / EXIF / XMP / doc props | PNG, JPEG, WebP, AVIF, HEIC, BMP, GIF, TIFF, SVG, PDF, DOCX, XLSX, PPTX, EPUB, ODT, HTML, Markdown, MP4/MOV/M4A/M4V, WAV, MP3, FLAC |
 
-Vendors / ecosystems (class-level): **Claude**, **Gemini / SynthID-Text**, **OpenAI** provenance surfaces, **open-LLM** Kirchenbauer-style (green-list) and keyed-Gumbel / EXP (Aaronson) marks.
+Vendors / ecosystems (class-level): **Claude**, **Gemini / SynthID-Text**, **Mistral / Keyrings + TextOrca**, **OpenAI** provenance surfaces, **open-LLM** Kirchenbauer-style (green-list) and keyed-Gumbel / EXP (Aaronson) marks.
 
 **Latest release:** [v0.7.0](https://github.com/guillaumemeyer/watermarks-remover/releases/tag/v0.7.0)
 
@@ -384,10 +384,11 @@ The service routes by filename extension then magic bytes, so text / image / con
 ### Watermark detection (`/detect` and `detect_before` / `detect_after`)
 
 Detection is a separate step from cleaning — the service never calls vendor
-APIs unless you ask it to:
+APIs:
 
 - **`POST /detect`** runs the configured watermark detectors on a file.
-  Text → vendor detectors + stylometry; image → SynthID pixel score.
+  Text → configured detectors (`markllm`, `gumbel`) + stylometry; image →
+  SynthID pixel score.
 - **`/inspect`** accepts an opt-in `"detect": true` flag that appends
   detector results to the text report (and can flip `suspicious`).
 - **`/clean`** accepts `"detect_before"` / `"detect_after"` options to
@@ -401,13 +402,73 @@ APIs unless you ask it to:
 
 Text detectors (see `/capabilities` → `text_detectors`):
 
-Text detectors (see `/capabilities` → `text_detectors`):
-
 | Detector | Activated by | Notes |
 | --- | --- | --- |
 | `markllm` | `MARKLLM_DIR` (host checkout) | Research harness (KGW / SynthID schemes), same-config-only — not a vendor oracle. |
 | `gumbel` | `WATERMARKS_GUMBEL_KEY` | Model-free same-key replay of the keyed-Gumbel (Aaronson EXP) scheme (see `detect_gumbel.py`), stdlib-only — self-hosted engines such as arbi-serve; same-key-only, not a vendor oracle. |
 | `claude-text` | — (placeholder) | Anthropic has announced a watermark detection API; this seam activates when it ships. |
+
+#### Verifying Mistral marks (external)
+
+Since **2 December 2026** Mistral marks its outputs with two independent
+layers: a statistical **watermark** in text and speech, and **C2PA Content
+Credentials** on supported files (e.g. PDF, WAV, MP3, FLAC; generated images
+come from a third-party provider that adds its own marking). Vibe marks
+eligible outputs always on — the Vibe CLI does not watermark text — while
+Studio and the API are off by default; the API opts in per request with
+`"watermarking": true`. The text watermark is **Keyrings**, a
+distortion-free Gumbel-max scheme (multiple hidden keyrings restore diversity;
+optional Gaussian-copula mixing), and **TextOrca** is its detector. Mistral
+reports 91–95% detection at 0.1% FPR on 256-token outputs, with
+speculative-decoding support.
+
+This is the one public vendor text-watermark check this project can point to.
+`/detect` does **not** call it — the service never contacts vendor APIs. Check
+an output directly instead. The [public detection page](https://mistral.ai/verify)
+accepts a file and returns both verdicts (for text it reads only a PDF); plain
+text needs the API, which requires a key and is not billed:
+
+```bash
+# Plain text — JSON body.
+curl -s https://api.mistral.ai/v1/watermarking/detect \
+  -H "Authorization: Bearer $MISTRAL_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"text": "..."}'
+
+# A file — multipart with exactly one `file` field.
+curl -s https://api.mistral.ai/v1/watermarking/detect \
+  -H "Authorization: Bearer $MISTRAL_API_KEY" \
+  -F file=@notes.pdf
+```
+
+The response carries two independent verdicts, each `"true"`, `"false"`, or
+empty (`null`) when it does not apply — or when the check could not run (for
+example, a PDF whose text cannot be read). The accompanying `*_reason` says
+which. The shape is (reasons abbreviated):
+
+```json
+{
+  "watermarked": "true",
+  "watermarked_reason": "<why this verdict was reached>",
+  "metadata_valid": null,
+  "metadata_reason": "No metadata attached to file"
+}
+```
+
+Run it before and after a clean to measure what Layer B actually changed. Read
+the answer conservatively: the watermark is statistical, text under about 200
+tokens is too short to detect reliably, and editing or paraphrasing can dilute
+it — but detection can still succeed. The API checks content generated on
+Mistral's Serverless and Private Cloud deployments; it cannot check self-hosted
+output signed with your own keys. Open weights are not excluded by themselves:
+watermarking is a property of the inference engine (Mistral's implementation
+lives in vLLM). A negative result is not proof of human authorship, and C2PA
+tools read metadata only; they cannot detect the watermark.
+
+Sources: [Keyrings and TextOrca](https://mistral.ai/news/keyrings-textorca-watermark/)
+(method), [content authenticity](https://mistral.ai/news/content-authenticity/)
+(what is marked), [output-marking docs](https://docs.mistral.ai/resources/ai-act-output-marking)
+(limits and availability), [API usage](https://docs.mistral.ai/inference/watermarking).
 
 Image scoring: when `WATERMARKS_SYNTHID_SCORER_URL` is set, the service
 scores images through the `wr-synthid-score` sidecar (heavy profile); with a
@@ -985,13 +1046,13 @@ on the host instead. Model downloads still hit the HF hub on first run.
 
 ## Coverage matrix
 
-| Channel | Claude | Gemini/SynthID | OpenAI | Open-LLM |
-| --- | --- | --- | --- | --- |
-| Unicode / edit-based text | Layer A | Layer A | Layer A | Layer A |
-| **Statistical sampling text** | Layer B best-effort (Claude seam when Anthropic's detection API ships) | Layer B best-effort (+ MarkLLM same-config harness; Google retired the vendor detector Aug 2026) | Layer B if present | Layer B best-effort + optional MarkLLM harness |
-| C2PA / file metadata | Yes (listed formats) | Yes when present | Yes when present | Yes when present |
-| Pixel image marks | Out of scope | Optional SynthID score + CtrlRegen removal (external); optional MarkDiffusion same-scheme detect + DiffusionPurification removal (external) | Out of scope | Optional CtrlRegen / MarkDiffusion removal (external) |
-| Training backdoors | Out of scope | Out of scope | Out of scope | Out of scope |
+| Channel | Claude | Gemini/SynthID | Mistral | OpenAI | Open-LLM |
+| --- | --- | --- | --- | --- | --- |
+| Unicode / edit-based text | Layer A | Layer A | Layer A | Layer A | Layer A |
+| **Statistical sampling text** | Layer B best-effort (Claude seam when Anthropic's detection API ships) | Layer B best-effort (+ MarkLLM same-config harness; Google retired the vendor detector Aug 2026) | Layer B best-effort; Mistral's detection API is a vendor oracle for Serverless/Private Cloud output (Keyrings/TextOrca, ≥ ~200 tokens) | Layer B if present | Layer B best-effort + optional MarkLLM harness |
+| C2PA / file metadata | Yes (listed formats) | Yes when present | Yes when present (Vibe always-on; API/Studio opt-in) | Yes when present | Yes when present |
+| Pixel image marks | Out of scope | Optional SynthID score + CtrlRegen removal (external); optional MarkDiffusion same-scheme detect + DiffusionPurification removal (external) | Out of scope (image generation uses a third-party provider) | Out of scope | Optional CtrlRegen / MarkDiffusion removal (external) |
+| Training backdoors | Out of scope | Out of scope | Out of scope | Out of scope | Out of scope |
 
 Details: [`skills/remove-ai-marks/references/vendor-notes.md`](skills/remove-ai-marks/references/vendor-notes.md), [`mark-classes.md`](skills/remove-ai-marks/references/mark-classes.md).
 
@@ -1005,7 +1066,7 @@ Modern LLM watermarks often hide a signal in **which tokens are chosen** (genera
 - **Layer B** attacks sampling watermarks via heavy rewrite (best-effort; literature-standard attacks such as paraphrase / back-translation).
 - **File cleaners** strip C2PA/XMP/props from supported containers.
 
-Until vendors ship public detectors and keys, **no tool can honestly certify** “this fails the official check.” Reports must separate verifiable vs best-effort work.
+Most vendors still do not ship public text-watermark detectors, so **no tool can honestly certify** “this fails the official check” in general. Mistral is the exception: its [detection API](#verifying-mistral-marks-external) is a vendor oracle for Mistral Serverless/Private Cloud output, and this repo does not call it automatically. Reports must separate verifiable vs best-effort work.
 
 Prefer a **non-origin** model for Layer B (do not rewrite Claude text with Claude if you are trying to avoid re-stamping).
 
@@ -1138,7 +1199,7 @@ To check residual signals yourself (optional, external):
 | --- | --- | --- | --- |
 | Hard-bound C2PA / EXIF / XMP | Yes | Soft-bound / pixel marks | [c2patool](https://github.com/contentauth/c2pa-rs/tree/main/cli), [Content Credentials verify](https://contentcredentials.org/verify) |
 | SynthID-class media | Optional pixel removal (external CtrlRegen); local score otherwise | Audio/video watermark; residual pixel watermark after removal | Provider tools (e.g. [Google SynthID](https://deepmind.google/science/synthid/) / Vertex detector where offered); optional local [reverse-SynthID](https://github.com/aloshdenny/reverse-SynthID) scorer |
-| Statistical text | Best-effort rewrite | Strong marks after light edit | No public universal detector; vendor tools when available |
+| Statistical text | Best-effort rewrite | Strong marks after light edit | Mistral's [detection API](https://docs.mistral.ai/inference/watermarking) for Mistral Serverless/Private Cloud output; otherwise no public universal detector |
 
 Industry two-layer context (C2PA + imperceptible watermark): [Institute of AI PM guide](https://www.institutepm.com/knowledge-hub/ai-content-provenance-watermarking).
 
@@ -1149,6 +1210,7 @@ Industry two-layer context (C2PA + imperceptible watermark): [Institute of AI PM
 Vendor-provided checkers for verifying whether content carries AI provenance marks:
 
 - **[Claude: Check if a file was made with Claude](https://claude.com/check-content)** — reads C2PA content credentials in images, video, and audio to report whether Claude was involved in producing the file; runs in-browser. Claude's text-watermark detection API is currently in private preview.
+- **[Mistral: Verify AI-generated content](https://mistral.ai/verify)** — upload a file to check for a Mistral watermark and Content Credentials; for text it reads only a PDF. Plain text goes through the [detection API](https://docs.mistral.ai/inference/watermarking) (API key required, not billed). See [Keyrings and TextOrca](https://mistral.ai/news/keyrings-textorca-watermark/) for the method.
 - **[OpenAI: Verify OpenAI-generated content](https://openai.com/research/verify/)** — upload an image or audio file and check for OpenAI provenance signals (C2PA metadata and SynthID watermarks). A programmatic API is also available.
 - **[Google DeepMind: SynthID](https://deepmind.google/models/synthid/)** — Google's watermarking technology for AI-generated images, audio, text, and video, with an overview of how the imperceptible marks are embedded and detected.
 - **[Gemini: Verify AI-generated images, videos, and audio](https://support.google.com/gemini/answer/16722517)** — Google's guide to verifying files in the Gemini app using SynthID watermarks and Content Credentials, including upload limits and how to read results.
@@ -1197,6 +1259,20 @@ Third-party projects that wrap or complement this repository, listed for discove
 ### Simple Unmark: privacy-preserving SaaS
 
 [Simple Unmark](https://simpleunmark.com) makes `watermarks-remover` available through a simple web app, currently for text only, with no installation or server setup. The service preserves privacy by default without retaining submitted content. Confidential mode runs the remover in a trusted execution environment (TEE), adding cryptographic verification and hardware-backed protection against infrastructure operators accessing content during processing. An independent project with an [open-source core](https://github.com/SimpleUnmark/confidential). See the [privacy architecture](https://github.com/SimpleUnmark/confidential/blob/main/docs/architecture.md) for guarantees and scope.
+
+### CleanMarks — self-hosted Docker web UI
+
+[CleanMarks](https://github.com/MobiusIndex/cleanmarks) is an independent, MIT-licensed web UI
+distributed as a single self-contained container (`indexmobius/cleanmarks` on Docker Hub): it
+embeds this project's official image as the engine, so `docker run` alone is enough, and the
+compose file in that repository is only an optional two-container split. A thin proxy calls the
+engine's `/clean` and `/inspect` service and adds drag-and-drop and folder upload with parallel
+batches, streaming passthrough for large files, before/after image comparison, ZIP export, and a
+Chinese/English interface. Layer B text rewriting is optional: it offers presets for 16 providers
+plus a custom OpenAI-compatible endpoint, and the provider key lives in the browser's
+`localStorage` — only when the user ticks "remember", so it survives a restart — and is forwarded
+per request by the local proxy, which never writes it to disk. It is a separate codebase and is
+not affiliated with this project; see its README for scope and limits.
 
 ### Adding a project
 
@@ -1334,6 +1410,7 @@ v0.7.0 brings the Layer B statistical-mark rewrite into the `/clean` service its
 
 ### Unreleased
 
+- **Docs — Mistral output marking**: document the Keyrings/TextOrca text watermark and C2PA Content Credentials (Vibe always-on; API/Studio opt-in), the `POST /v1/watermarking/detect` vendor oracle and public `mistral.ai/verify` page, and their limits (≈200-token minimum, statistical false positives/negatives, external to `/detect`).
 - **OOXML add-in metadata**: inspect Office web-extension vendor properties and references in DOCX, XLSX, and PPTX, then remove their package parts and dangling relationships; refuse cleaning while a matching Office owner file exists.
 - Pre-commit clean hook (`watermarks-remover-clean` / `clean_staged.py`): use content digests (`SHA-256`) and active action detection so clean files on disk are recognized without demanding infinite re-staging (#173)
 - **OOXML container preservation**: keep `<AppVersion>` intact in `docProps/app.xml` during DOCX, XLSX, and PPTX metadata cleaning to satisfy ECMA-376 schema constraints and avoid Microsoft Word/Office "unreadable content" errors (#283)
@@ -1484,6 +1561,7 @@ MIT — see [LICENSE](LICENSE).
 ## Bibliography
 
 - [How Claude marks AI-generated content](https://support.claude.com/en/articles/16266773-how-claude-marks-ai-generated-content) (Anthropic)
+- Mistral AI, [*Keyrings and TextOrca: a diversity-preserving, distortion-free watermark and a stronger detector, served under speculative decoding*](https://mistral.ai/news/keyrings-textorca-watermark/) and [*Content authenticity and detection tools for generative AI transparency*](https://mistral.ai/news/content-authenticity/) (output marking, 2 December 2026)
 - Dathathri et al., [*Scalable watermarking for identifying large language model outputs*](https://www.nature.com/articles/s41586-024-08025-4) (SynthID-Text, Nature 2024)
 - Google AI for Developers, [*SynthID safeguards*](https://ai.google.dev/responsible/docs/safeguards/synthid) (Gemini API docs)
 - [C2PA](https://c2pa.org/) / [c2patool](https://github.com/contentauth/c2pa-rs/tree/main/cli)
