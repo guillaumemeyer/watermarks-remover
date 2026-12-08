@@ -42,10 +42,8 @@ inspect and clean text and image files. Reports that matter most include:
 
 Out of scope (unless they cause a concrete security impact in this project):
 
-- Bypassing AI provenance marks for fraud, copyright evasion, or illegal
-  non-disclosure (see skill `references/ethics.md`)
 - Issues only in third-party tools (`c2patool`, `exiftool`, agents)
-- Social engineering of individual users
+
 
 ## Prefer private disclosure
 

@@ -2,9 +2,7 @@
 
 Background for the scoring and levers in `SKILL.md`. Current as of mid-2026.
 The short version: detectors are uncalibrated proxies, and a humanizer can
-honestly report that measurable signals moved. It cannot honestly claim a
-verdict, and none of it applies to content the user is not authorized to clean
-(see `responsible-use.md`).
+honestly report that measurable signals moved.
 
 ## Two mechanically different families
 

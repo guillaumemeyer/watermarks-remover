@@ -152,10 +152,6 @@ default unless the user asked in-place) and summarize `report` honestly.
 (On Windows agents, build base64 with
 `[Convert]::ToBase64String([IO.File]::ReadAllBytes("notes.md"))`.)
 
-## Ethics
-
-Intended for **your own** content (privacy, hygiene, research). Do not market results as "proves human-written." If the user clearly wants academic fraud or illegal non-disclosure, warn using `references/ethics.md` and still only perform technical cleaning they own.
-
 ## Workflow
 
 ### 1. Classify input

@@ -3,8 +3,7 @@
 Use DeepSeek through the existing OpenAI-compatible client, without adding an
 SDK or dependencies to `wr-core`. The SynthID sidecar generates controlled
 watermarked samples; DeepSeek rewrites them. This does not assume DeepSeek
-exposes a public watermark or detector. Use only content and models you own or
-are authorized to test.
+exposes a public watermark or detector.
 
 ## Configure DeepSeek
 

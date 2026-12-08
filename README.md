@@ -241,7 +241,7 @@ ln -sfn "$(pwd)/skills/remove-ai-marks" ~/.grok/skills/remove-ai-marks
 ### Optional text-only skill
 
 [`skills/clean-user-facing-text/`](skills/clean-user-facing-text/) is a
-self-contained skill for authorized manuscripts, documentation, and web
+self-contained skill for manuscripts, documentation, and web
 copy. It excludes image, C2PA, service, and external-model tooling, and runs
 its own vendored Layer A scripts instead of calling the service.
 
@@ -1230,12 +1230,6 @@ Vendor-provided checkers for verifying whether content carries AI provenance mar
 
 Matrix: [`skills/remove-ai-marks/references/removal-matrix.md`](skills/remove-ai-marks/references/removal-matrix.md).
 
-## Ethics and disclaimer
-
-See [`skills/remove-ai-marks/references/ethics.md`](skills/remove-ai-marks/references/ethics.md). For privacy and research on **your** content — not academic fraud or false “human-written” claims.
-
-**Responsible use:** This project is for content you own or are authorized to process. Users must adhere to local regulations and use it responsibly. The developers disclaim any liability for potential misuse by users.
-
 ## Ecosystem
 
 Third-party projects that wrap or complement this repository, listed for discoverability only. **They are not maintained, endorsed, or supported by this project.** This project does not review their code, vouch for their behavior or guarantees, or take responsibility for anything you install or run from this list. Each project is governed by its own license, maintainers, and documentation — read those before using it.
@@ -1496,7 +1490,7 @@ v0.7.0 brings the Layer B statistical-mark rewrite into the `/clean` service its
 
 **Docs and supply chain**
 
-- README CtrlRegen section + research references (CtrlRegen, UnMarker, forensic-stealth caveat), responsible-use disclaimer; SKILL/matrix/vendor-notes/ethics updates
+- README CtrlRegen section + research references (CtrlRegen, UnMarker, forensic-stealth caveat)
 - Dependabot config + security-path CODEOWNERS; bump scipy/numpy/opencv-python/scikit-learn/pywavelets and the base image to Python 3.14-slim
 - Mock-based CtrlRegen tests (no torch in CI)
 
@@ -1542,7 +1536,7 @@ v0.7.0 brings the Layer B statistical-mark rewrite into the `/clean` service its
 - Docs: industry **two-layer** model (hard-bound C2PA vs soft binding / SynthID-media)
 - README residual-risk table + links to external verify tools
 - Reference: Institute of AI PM C2PA/SynthID guide
-- Soft-binding and pixel/audio/video watermarks explicitly out of scope in skill/matrix/ethics
+
 
 ### [v0.0.1](https://github.com/guillaumemeyer/watermarks-remover/releases/tag/v0.0.1) — initial multi-vendor release
 

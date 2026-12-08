@@ -23,7 +23,6 @@ reviews:
     - path: "skills/**"
       instructions: |
         - SKILL.md is the contract: changes must stay consistent with it and references/removal-matrix.md.
-        - Respect references/ethics.md: tool is only for content the user owns.
     - path: "service/**"
       instructions: |
         - Layer A (clean_file, image/AV/container metadata, Unicode scrub):

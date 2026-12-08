@@ -32,10 +32,9 @@ issue.
 
 | Path | Role |
 | --- | --- |
-| `skills/remove-ai-marks/SKILL.md` | Agent skill entry (workflow, ethics) — remote client over HTTP |
+| `skills/remove-ai-marks/SKILL.md` | Agent skill entry (workflow) — remote client over HTTP |
 | `.claude-plugin/` | Claude Code plugin manifest + single-plugin marketplace (`make plugin-validate`) |
 | `install_skill.py` | Multi-host skill installer (Claude Code, Cowork bundle, Cursor) |
-| `skills/remove-ai-marks/references/` | Vendors, mark classes, matrix, ethics |
 | `service/scripts/` | Layer A/B hooks + image/container cleaners + `server.py` HTTP service |
 | `service/Dockerfile*` | Container images (core + optional backends) |
 | `compose.yaml` | Local full-stack bring-up |
@@ -50,7 +49,7 @@ issue.
    tests with fixtures in `tests/fixtures/`.
 2. **Layer B (statistical rewrite)** — guidance in `SKILL.md` plus optional
    `rewrite_text.py` (print-prompt default; ollama / openai-compatible). No
-   bundled model. Keep ethics-aware.
+   bundled model.
 3. **Files (C2PA / EXIF / XMP / props)** — `image_meta.py` (PNG/JPEG/AVIF/HEIC/...),
    `container_meta.py` (SVG/PDF/DOCX/ODT/HTML/MD), `av_meta.py` (MP4/MOV/WAV/MP3),
    unified `inspect_file.py` / `clean_file.py`. Preserve document body / pixels /
@@ -70,7 +69,7 @@ issue.
 - Stay focused and match existing style (stdlib-first scripts, clear CLI flags)
 - Do not commit secrets, private user files, or large binary fixtures unless
   needed and redacted
-- Respect `references/ethics.md`: this tool is for content the user owns
+
 
 Questions? Open an issue describing the input type (text / image / document)
 and which layer failed or is missing.

@@ -9,8 +9,7 @@ relative to a non-watermarked baseline, and emit that estimate as
 `s*(token | context)`.  A downstream cleaner can consume `s*` to demote the
 "green" tokens the watermark favors.
 
-This is research / robustness tooling for content and models you run or are
-authorized to test.  It does not recover the secret key, and `s*` is an
+This is research / robustness tooling for content and models you run or test.  It does not recover the secret key, and `s*` is an
 estimator, not the true green set — see [the honest-use caveats](#honest-use).
 
 ## Layout
@@ -146,5 +145,3 @@ HF_TOKEN=$(cat ~/.hf_token) python3 stealer/download_prompts.py --count 30000
 - This is the same honesty caveat the repo applies to its other same-scheme
   harnesses: "same-config-only, not a vendor oracle."  A high `s*` removes the
   *stolen* prior, not necessarily the mark a vendor's detector checks.
-- Remove provenance marks only on content **you own or are authorized to
-  process**; see [`skills/remove-ai-marks/references/ethics.md`](../skills/remove-ai-marks/references/ethics.md).
