@@ -116,8 +116,11 @@ read by the hook as `CLAUDE_PLUGIN_OPTION_HOOK_MODE`), or with
 Paths can be excluded from the hook entirely with a comma-separated glob list:
 set **Hook exclude globs** in `/plugin manage` (read as
 `CLAUDE_PLUGIN_OPTION_HOOK_EXCLUDE`), or `WATERMARKS_HOOK_EXCLUDE` in the
-environment, or `--exclude` when wiring the script directly. Patterns match the
-written file's absolute path, with `~` expansion and either slash style, so
+environment, or `--exclude` when wiring the script directly (repeat the flag for
+several patterns). `--exclude` wins over the two environment sources, the same
+way `--mode` does. Patterns match the written file's absolute path or its path
+relative to the session's working directory, with `~` expansion and either slash
+style, so `docs/internal/*` works as written and
 `~/.claude/projects/*/memory/*` keeps Claude Code's own memory files out of the
 guard. Excludes apply in both `check` and `clean` modes. The hook command deliberately
 does **not** interpolate `${user_config.hook_mode}`: Claude Code refuses to run
