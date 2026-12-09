@@ -33,6 +33,17 @@ def _run(home: Path, *args: str, check: bool = True, extra_env: dict[str, str] |
     )
 
 
+def _backups(destination: Path) -> list[Path]:
+    """Backups of *destination*, asserting none was left inside the skills dir.
+
+    Hosts load every <skills>/<dir>/SKILL.md, so a backup beside the skill would
+    be picked up as a second, stale copy of it.
+    """
+    assert list(destination.parent.glob(f"{destination.name}.backup.*")) == []
+    backup_dir = destination.parent.parent / install_skill.BACKUP_DIR_NAME
+    return sorted(backup_dir.glob(f"{destination.name}.backup.*"))
+
+
 # --------------------------------------------------------------------------
 # spec compliance
 # --------------------------------------------------------------------------
@@ -159,7 +170,7 @@ def test_claude_code_force_backs_up_and_replaces(tmp_path):
 
     _run(tmp_path, "--skill", "remove-ai-marks", "--target", "claude-code", "--force")
 
-    backups = list(destination.parent.glob("remove-ai-marks.backup.*"))
+    backups = _backups(destination)
     assert len(backups) == 1
     assert (backups[0] / "old").read_text(encoding="utf-8") == "old"
     assert (destination / "SKILL.md").is_file()
@@ -227,7 +238,7 @@ def test_codex_force_backs_up_existing_skill(tmp_path, target, skill):
 
     _run(tmp_path, "--skill", skill, "--target", target, *args, "--force")
 
-    backups = list(destination.parent.glob(f"{skill}.backup.*"))
+    backups = _backups(destination)
     assert len(backups) == 1
     assert (backups[0] / "old").read_text(encoding="utf-8") == "old"
     assert (destination / "SKILL.md").is_file()
@@ -248,7 +259,7 @@ def test_codex_targets_link_repository_skill(tmp_path, target, skill):
 
     root = project if target == "codex-project" else tmp_path
     destination = root / ".agents" / "skills" / skill
-    backups = list(destination.parent.glob(f"{skill}.backup.*"))
+    backups = _backups(destination)
     assert len(backups) == 1
     assert (backups[0] / "SKILL.md").is_file()
     assert destination.is_symlink()

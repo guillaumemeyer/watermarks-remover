@@ -127,7 +127,10 @@ def test_installer_force_creates_backup_and_replaces(tmp_path):
 
     _run_installer(tmp_path, "--force")
 
-    backups = list(destination.parent.glob(f"{SKILL.name}.backup.*"))
+    # Backups go beside the skills directory (~/.cursor/skill-backups), never
+    # inside it, where the host would load them as a second copy of the skill.
+    assert list(destination.parent.glob(f"{SKILL.name}.backup.*")) == []
+    backups = list((destination.parent.parent / "skill-backups").glob(f"{SKILL.name}.backup.*"))
     assert len(backups) == 1
     assert (backups[0] / "old").read_text(encoding="utf-8") == "old"
     assert (destination / "SKILL.md").is_file()
