@@ -220,8 +220,19 @@ def _stage(source: Path, skills_dir: Path) -> tuple[Path, Path]:
     return staging_root, staged_skill
 
 
+BACKUP_DIR_NAME = "skill-backups"
+
+
 def _backup_name(destination: Path) -> Path:
-    return destination.with_name(f"{destination.name}.backup.{uuid.uuid4().hex[:12]}")
+    """A fresh backup path beside the skills directory, never inside it.
+
+    Hosts load every ``<skills>/<dir>/SKILL.md``. A backup kept next to the skill
+    would show up as a second, stale copy (``remove-ai-marks.backup.<hex>``).
+    So ``~/.claude/skills/x`` is backed up into ``~/.claude/skill-backups/``.
+    """
+    backups = destination.parent.parent / BACKUP_DIR_NAME
+    backups.mkdir(parents=True, exist_ok=True)
+    return backups / f"{destination.name}.backup.{uuid.uuid4().hex[:12]}"
 
 
 def install_directory(
@@ -435,7 +446,12 @@ def check_service_reachability(url: str | None = None, timeout: float = 0.5) -> 
     if parsed.scheme not in ("http", "https"):
         return False, f"invalid service scheme: {parsed.scheme}"
     is_local = parsed.hostname in ("localhost", "127.0.0.1", "::1")
-    api_key = os.environ.get("WATERMARKS_SERVICE_API_KEY")
+    # WATERMARKS_SERVER_API_KEY is the name the service, compose.yaml and the
+    # skill use; WATERMARKS_SERVICE_API_KEY is still read for existing setups.
+    api_key = (
+        os.environ.get("WATERMARKS_SERVER_API_KEY", "").strip()
+        or os.environ.get("WATERMARKS_SERVICE_API_KEY", "").strip()
+    )
     if api_key and parsed.scheme != "https" and not is_local:
         return (
             False,
@@ -458,7 +474,8 @@ def check_service_reachability(url: str | None = None, timeout: float = 0.5) -> 
         pass
     return (
         False,
-        f"service unreachable at {endpoint} (start with 'make serve' or 'docker compose up -d')",
+        f"service unreachable at {endpoint} (start with 'make serve', 'docker compose up -d', "
+        "or 'python skills/remove-ai-marks/scripts/wm.py start')",
     )
 
 

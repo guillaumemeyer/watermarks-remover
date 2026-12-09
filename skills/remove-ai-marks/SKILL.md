@@ -3,7 +3,7 @@ name: remove-ai-marks
 description: >
   Remove multi-vendor AI provenance marks: invisible Unicode (Layer A), statistical
   text watermarks via rewrite (Layer B, always offer), and C2PA/EXIF/XMP/container
-  metadata on PNG/JPEG/WebP/SVG/PDF/DOCX/ODT/HTML/MD/TEX. Covers Claude, Gemini/SynthID-class,
+  metadata on PNG/JPEG/WebP/SVG/PDF/DOCX/XLSX/PPTX/ODT/EPUB/HTML/MD/TEX. Covers Claude, Gemini/SynthID-class,
   Mistral/Keyrings, OpenAI provenance, and open-LLM sampling marks. Use when the user asks to strip
   watermarks, remove C2PA/Content Credentials, clean AI metadata, remove invisible
   Unicode, anti-detect clean AI output, or runs /remove-ai-marks (aliases:
@@ -25,8 +25,33 @@ Read if needed:
 
 This skill is a **thin client**. All deterministic cleaning machinery runs in a
 separate HTTP service (this repo's `service/`), so the agent host needs no
-Python, venvs, or cleaning tools. Call the service with `curl`; never run
-cleaning scripts directly.
+venvs or cleaning tools. Never run cleaning scripts directly.
+
+Talk to the service through the bundled client **`scripts/wm.py`** (standard
+library only, Python 3.10+), which lives in this skill's base directory. Call it
+as `python -I "<skill-dir>/scripts/wm.py" ...`, with `py -I` on Windows when
+`python` is missing. It builds the request, refuses to send a token over plain
+remote HTTP, never follows redirects, writes the output file atomically, and
+never prints the base64 payload. Raw `curl` is the fallback for hosts without
+Python (see [HTTP API](#http-api-curl)). Do not inline base64 into a `curl -d`
+argument: it fails on Windows for files over ~24 KB (32,767-character
+command-line limit) and breaks the JSON when the file name contains a quote.
+
+| Command | Does |
+| --- | --- |
+| `wm.py health` | preflight; exit 0 only when `/health` answers 200 |
+| `wm.py start` | starts a loopback service when none answers (see [Auto-start](#auto-start)) |
+| `wm.py capabilities` | `/capabilities` |
+| `wm.py inspect FILE [--detect]` | `/inspect` (read-only) |
+| `wm.py detect FILE` | `/detect` (read-only) |
+| `wm.py clean FILE [-o OUT \| --in-place] [--force] [--option KEY=VALUE ...]` | `/clean`, writes `NAME.cleaned.EXT` by default and prints `{"output", "bytes_in", "bytes_out", "report"}` |
+
+Exit codes: `0` success, `1` service unreachable or could not be started,
+`2` request refused or invalid (an existing output without `--force`, a 400
+from the service, a bad option). Exit codes 1 and 2 never modify any file.
+`--option` values are parsed as JSON when possible (`--option
+detect_after=true`, `--option deep_images=always`). `--name notes.txt` sets
+the name sent to the service, which matters for extension-less temp files.
 
 ## Service access
 
@@ -37,7 +62,8 @@ WM="${WATERMARKS_SERVICE_URL:-http://127.0.0.1:8765}"
 ```
 
 The service is started either by the operator (`docker compose up -d`, or a
-published GHCR image) or locally (`make serve`).
+published GHCR image) or locally (`make serve`; on Windows without `make`,
+`wm.py start`).
 
 ### Mandatory Preflight Check
 
@@ -59,16 +85,49 @@ test "$HTTP_STATUS" = "200"
 # {"ok": true, "version": "..."}
 ```
 
+With Python available, `python -I "<skill-dir>/scripts/wm.py" health` performs
+this same check, API-key rule included. It exits 0 only when the service is up,
+and otherwise prints the refusal notice below with `$WM` filled in. A service
+that answers 401 is reported as "requires an API key" (exit 2), not as offline.
+
 If `WATERMARKS_SERVER_API_KEY` is set on the service, every request (including
 the health check and capabilities) needs `-H "Authorization: Bearer $WATERMARKS_SERVER_API_KEY"`. The default URL is
 loopback; when the service runs on another host, set `WATERMARKS_SERVICE_URL`
 to an `https://` URL so the token is not sent in cleartext, and do not add
 `-L` (a redirect could forward the token to another host).
 
+### Auto-start
+
+When the preflight fails **and** `$WM` is a loopback URL (`127.0.0.1`,
+`localhost`), try to start the service **once** before refusing:
+
+```bash
+python -I "<skill-dir>/scripts/wm.py" start
+```
+
+It does nothing when a service already answers. It needs a checkout of this
+repository and looks for one in `--repo`, then `WATERMARKS_REPO`, then the
+checkout the client itself sits in, then `~/watermarks-remover`. It uses
+`docker compose up -d --no-build --pull never wr-core` when the Docker daemon
+runs and the image is already present, because that image carries `exiftool`,
+`qpdf`, and `ghostscript`. Otherwise it runs `service/scripts/server.py` from the
+repository root with the repo's `.venv` Python, falling back to the current
+interpreter, as a detached process that outlives the shell. The server's output
+goes to `watermarks-remover-service-<port>.log` in the temp directory. On
+success it prints `{"started": true, "method": "docker"|"local", "log": ...}`.
+Run the preflight again afterwards. Starting the service never touches the
+user's files, so this step does not break the fail-closed contract.
+
+Never auto-start against a remote URL: `wm.py start` refuses, and the operator
+of that host has to bring the service up.
+
 ### Fail-Closed Refusal Contract
 
-If the preflight health check fails, times out, or returns a non-200 exit code:
+If the preflight health check fails, times out, or returns a non-200 exit code,
+and [Auto-start](#auto-start) does not apply or did not bring the service up:
 **STOP immediately. Do not inspect, do not clean, and do not modify any files or text.**
+Name the reason `wm.py start` gave, such as no checkout found or the log tail,
+next to the notice.
 
 You MUST emit this exact refusal notice:
 
@@ -80,7 +139,8 @@ NEVER attempt to substitute an assistant-authored rewrite or unverified model pa
 ### Capabilities
 
 ```bash
-curl -s "${AUTH_HEADER[@]}" "$WM/capabilities"
+python -I "<skill-dir>/scripts/wm.py" capabilities
+# or: curl -s "${AUTH_HEADER[@]}" "$WM/capabilities"
 ```
 
 Reports which optional tools are available server-side (`c2patool`, `exiftool`,
@@ -94,8 +154,9 @@ scoring / vendor detection when the service reports the backend present.
 
 ## HTTP API (curl)
 
-Payloads are JSON with the file as **base64**. The agent decodes the `cleaned`
-field and writes it to the output path itself.
+Payloads are JSON with the file as **base64**. `wm.py` handles all of this.
+With raw `curl`, the agent decodes the `cleaned` field and writes it to the
+output path itself.
 
 | Method | Path | Body | Returns |
 | --- | --- | --- | --- |
@@ -132,25 +193,32 @@ list such as `"paraphrase@0.8,mlm@0.2"` that runs the Layer B rewrite after
 Layer A; when omitted the default from `config/clean_strategy.json` is used,
 and `/clean` returns 400 if a step's backend/model isn't configured).
 
-**Inspect first** (decide, don't guess):
+**Inspect first** (decide, don't guess), then **clean** (text / image /
+container are auto-detected by name + bytes):
 
 ```bash
-curl -s -X POST "${AUTH_HEADER[@]}" "$WM/inspect" -H 'Content-Type: application/json' \
-  -d "{\"file\": \"$(base64 < notes.md | tr -d '\n')\", \"name\": \"notes.md\"}"
+python -I "<skill-dir>/scripts/wm.py" inspect notes.md
+python -I "<skill-dir>/scripts/wm.py" clean notes.md            # -> notes.cleaned.md
 ```
 
-**Clean** (text / image / container are auto-detected by name + bytes):
+**curl fallback (no Python):** stream the payload from a file with
+`--data-binary @file`. That avoids the command-line length limit, and the name
+is JSON-escaped:
 
 ```bash
+IN=notes.md
+NAME=$(basename "$IN" | sed 's/\\/\\\\/g; s/"/\\"/g')
+PAYLOAD=$(mktemp)
+{ printf '{"name":"%s","file":"' "$NAME"; base64 < "$IN" | tr -d '\n'; printf '"}'; } > "$PAYLOAD"
 curl -s -X POST "${AUTH_HEADER[@]}" "$WM/clean" -H 'Content-Type: application/json' \
-  -d "{\"file\": \"$(base64 < notes.md | tr -d '\n')\", \"name\": \"notes.md\"}"
+  --data-binary "@$PAYLOAD" > clean.json
+rm -f "$PAYLOAD"
+jq -r .cleaned clean.json | base64 -d > notes.cleaned.md   # only when .ok is true
 ```
 
-Decode the returned `cleaned` base64 into the output file (`*.cleaned.*` by
-default unless the user asked in-place) and summarize `report` honestly.
-
-(On Windows agents, build base64 with
-`[Convert]::ToBase64String([IO.File]::ReadAllBytes("notes.md"))`.)
+To add options, put `"options":{...},` before `"file"` in the `printf`. Check
+`.ok` before you decode, and write the result to `*.cleaned.*` unless the user
+asked for in-place. Then summarize `report` honestly.
 
 ## Ethics
 
@@ -164,9 +232,9 @@ Intended for **your own** content (privacy, hygiene, research). Do not market re
 | --- | --- |
 | Pasted / clipboard text | temp file → `/inspect` then `/clean` (text) |
 | `.txt` / code | text Layer A (+ formatter for code) |
-| `.md` / `.html` / `.tex` / `.ltx` | container clean (frontmatter/meta or `\hypersetup`/`\pdfinfo` + comment provenance) + Layer A; Layer B to the prose via a `/clean` text pass or the agent rewrite model |
-| `.png` / `.jpg` / `.jpeg` / `.webp` / `.avif` / `.heic` / `.bmp` / `.gif` / `.tiff` | image metadata strip |
-| `.svg` / `.pdf` / `.docx` / `.epub` / `.odt` | container metadata strip |
+| `.md` / `.markdown` / `.mdx` / `.html` / `.htm` / `.tex` / `.ltx` | container clean (frontmatter/meta or `\hypersetup`/`\pdfinfo` + comment provenance) + Layer A; Layer B to the prose via a `/clean` text pass or the agent rewrite model |
+| `.png` / `.jpg` / `.jpeg` / `.webp` / `.avif` / `.heic` / `.heif` / `.bmp` / `.gif` / `.tiff` / `.tif` | image metadata strip |
+| `.svg` / `.pdf` / `.docx` / `.xlsx` / `.pptx` / `.epub` / `.odt` | container metadata strip (Office: `docProps` author/company/app fields, custom properties, `customXml` parts, embedded media) + Layer A on the text |
 | Directory / website | aggregate audit via the service CLIs (see below) |
 
 The service routes by filename extension first, then by magic bytes, so you
@@ -174,11 +242,10 @@ mostly just send the file.
 
 ### 2. Inspect first
 
-Check `$WM/health` first. If unreachable, emit the refusal contract and stop immediately.
+Check `$WM/health` first (run [Auto-start](#auto-start) on a loopback URL). If it is still unreachable, emit the refusal contract and stop immediately.
 
 ```bash
-curl -s -X POST "${AUTH_HEADER[@]}" "$WM/inspect" -H 'Content-Type: application/json' \
-  -d "{\"file\": \"$(base64 < path | tr -d '\n')\", \"name\": \"$(basename path)\"}"
+python -I "<skill-dir>/scripts/wm.py" inspect "path/to/file.ext"
 ```
 
 Show a short summary (suspicious codepoints; C2PA/AI flags; confidence labels
@@ -197,8 +264,7 @@ scorer (`scorers.synthid_http` / `scorers.synthid`), measure the result by
 detecting before and after cleaning:
 
 ```bash
-curl -s -X POST "${AUTH_HEADER[@]}" "$WM/detect" -H 'Content-Type: application/json' \
-  -d '{"file": "'"$(base64 < notes.txt | tr -d '\n')"'", "name": "notes.txt"}'
+python -I "<skill-dir>/scripts/wm.py" detect notes.txt
 ```
 
 Or fold detection into the clean: `/clean` with
@@ -213,17 +279,19 @@ external: `/detect` never calls it.
 
 ### 3. Deterministic clean (always for matching inputs)
 
-Check `$WM/health` first. If unreachable, emit the refusal contract and stop immediately.
+Check `$WM/health` first (run [Auto-start](#auto-start) on a loopback URL). If it is still unreachable, emit the refusal contract and stop immediately.
 
 **Any supported file (unified):**
 
 ```bash
-curl -s -X POST "${AUTH_HEADER[@]}" "$WM/clean" -H 'Content-Type: application/json' \
-  -d "{\"file\": \"$(base64 < INPUT | tr -d '\n')\", \"name\": \"$(basename INPUT)\"}"
+python -I "<skill-dir>/scripts/wm.py" clean INPUT              # -> INPUT.cleaned.EXT
+python -I "<skill-dir>/scripts/wm.py" clean INPUT -o OUTPUT
+python -I "<skill-dir>/scripts/wm.py" clean INPUT --in-place   # only when the user asked
 ```
 
-Decode `cleaned` → `OUTPUT` (`*.cleaned.*` unless the user asked in-place).
-Re-inspect the result when residual risk matters.
+The client refuses to overwrite an existing output unless you pass `--force`,
+and refuses `-o` pointing at the input itself, which needs `--in-place`.
+Re-inspect the result with `wm.py inspect OUTPUT` when residual risk matters.
 
 PDF needs `exiftool` + `qpdf` server-side for a real strip; the report notes a
 degraded (best-effort) result when either is missing — check `/capabilities`.
@@ -232,9 +300,7 @@ degraded (best-effort) result when either is missing — check `/capabilities`.
 says the backend is present:
 
 ```bash
-curl -s -X POST "${AUTH_HEADER[@]}" "$WM/clean" -H 'Content-Type: application/json' \
-  -d "{\"file\": \"$(base64 < shot.png | tr -d '\n')\", \"name\": \"shot.png\", \
-       \"options\": {\"remove_pixel\": \"ctrlregen\"}}"
+python -I "<skill-dir>/scripts/wm.py" clean shot.png --option remove_pixel=ctrlregen
 ```
 
 ### 4. Layer B — always offer rewrite (prose)
@@ -253,6 +319,15 @@ their prose by extracting the text and passing it to `/clean` as text, or by
 running the prompts below with a model **≠ suspected origin** (Claude text → not
 Claude; Gemini → not Gemini; etc.). Prefer local open-weight models and avoid any
 known-watermarked vendor.
+
+A 400 such as `Layer B strategy needs an LLM rewrite backend
+(WATERMARKS_REWRITE_BACKEND)` on a text clean is a configuration answer, not a
+crash. A service started from the repo root (`make serve`, `wm.py start`)
+loads the default strategy, and that strategy needs a rewrite backend. Nothing
+was modified. Tell the user exactly that, and offer either to configure a
+backend (for example `WATERMARKS_REWRITE_BACKEND=ollama
+WATERMARKS_REWRITE_MODEL=...` in the service's environment, then restart it) or
+the rewrite prompts below. Never present the text as cleaned.
 
 Multi-pass recipe:
 
@@ -402,6 +477,14 @@ Always state:
 
 ## Service not reachable?
 
-If `$WM/health` fails: tell the user the service is down and how to start it
-(`docker compose up -d`, `make serve`, or the published GHCR image). Do **not**
-attempt to clean locally — this skill contains no cleaning code.
+If `$WM/health` fails on a loopback URL, run `wm.py start` once (see
+[Auto-start](#auto-start)). If that fails, or the URL is remote, tell the user
+the service is down, give the reason `wm.py start` printed, and say how to start
+it (`docker compose up -d`, `make serve`, `python service/scripts/server.py`
+from the repo root, or the published GHCR image). Do **not** attempt to clean
+locally: this skill contains no cleaning code.
+
+Common causes: Docker Desktop is not running (`wm.py start` then falls back to
+local Python), `make` is missing on Windows (use `wm.py start`), the checkout is
+not in a default location (set `WATERMARKS_REPO`), or another program holds
+port 8765 (the log tail names it).

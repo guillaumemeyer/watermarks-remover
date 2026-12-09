@@ -16,6 +16,10 @@
 !/docs/**
 !/service/
 !/service/**
+# Git cannot re-include a file inside an excluded directory, so un-ignore
+# skills/ itself, ignore its contents, then re-include the shipped skills.
+!/skills/
+/skills/*
 !/skills/remove-ai-marks/
 !/skills/remove-ai-marks/**
 !/skills/clean-user-facing-text/
