@@ -43,6 +43,9 @@ VERSION = os.environ.get("WATERMARKS_SYNTHID_TEXT_SERVER_VERSION", "dev")
 MAX_INPUT_BYTES = int(os.environ.get("WATERMARKS_MAX_INPUT_BYTES", str(256 << 20)))
 MAX_BODY_BYTES = MAX_INPUT_BYTES + (MAX_INPUT_BYTES >> 1)
 MAX_BATCH_FILES = int(os.environ.get("WATERMARKS_MAX_BATCH_FILES", "50"))
+# Mirrors server.RESPONSE_WRITE_CHUNK. A single large loopback send() can stall
+# on some Windows hosts until the client sees WinError 10054.
+RESPONSE_WRITE_CHUNK = 16 * 1024
 
 API_KEY = os.environ.get("WATERMARKS_SYNTHID_TEXT_API_KEY", "").strip()
 DEFAULT_MODEL = os.environ.get("WATERMARKS_SYNTHID_TEXT_MODEL", "facebook/opt-1.3b").strip()
@@ -163,7 +166,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(data)
+        view = memoryview(data)
+        for start in range(0, len(view), RESPONSE_WRITE_CHUNK):
+            self.wfile.write(view[start : start + RESPONSE_WRITE_CHUNK])
 
     def do_GET(self) -> None:
         if not self._authorized():
