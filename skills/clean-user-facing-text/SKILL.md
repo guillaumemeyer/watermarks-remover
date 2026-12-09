@@ -1,6 +1,6 @@
 ---
 name: clean-user-facing-text
-description: Clean and finalize authorized natural-language text intended for readers by auditing suspicious invisible Unicode and rewriting prose while preserving facts, meaning, and the writer's voice. Use when the user asks to clean, humanize, polish, or finalize articles, manuscripts, reports, documentation, emails, product copy, UI text, Markdown, or HTML prose, or when a project rule or instruction file explicitly requires this workflow. Don't use for code-only tasks or undisclosed authorship evasion; leave code, commands, identifiers, paths, APIs, formulas, citations, required disclosures, and verbatim quotations unchanged.
+description: Clean and finalize authorized natural-language text intended for readers by auditing suspicious invisible Unicode and rewriting prose while preserving facts, meaning, and the writer's voice. Use when the user asks to clean, humanize, polish, or finalize articles, manuscripts, reports, documentation, emails, product copy, UI text, Markdown, or HTML prose, or when a project rule or instruction file explicitly requires this workflow. For Dutch HBO or academic reports (verslag, onderzoek, scriptie, adviesrapport, onderzoeksvorm), write in the impersonal research register without ik/wij/je. Don't use for code-only tasks or undisclosed authorship evasion; leave code, commands, identifiers, paths, APIs, formulas, citations, required disclosures, and verbatim quotations unchanged.
 ---
 
 # Clean user-facing text
@@ -167,8 +167,42 @@ not guarantees of any detector result.
 | Essay / blog | Stance, asides, mixed feelings welcome | Strong length variation, uneven rhythm | Significance hype, aphorism formulas, rule of three |
 | Technical / documentation | Neutral, precise | Moderate variation, short declaratives | Promo language, em dashes, bolded mini-headers; keep code and identifiers intact |
 | Academic / professional | Formal, evidence-first | Restrained variation, controlled hedging | Over-claiming verbs, novelty padding, citation dumps; keep required discipline |
+| HBO/WO research report (Dutch) | Impersonal, evidence-first; no ik/wij/je | Restrained variation, controlled hedging | First and second person, spoken language, rhetorical questions, unsourced claims; see the HBO sub-mode below |
 | Business / product copy | Plain claims, concrete value | Direct sentences | "Seamless", "empower", vague benefits, rule of three, required disclaimers kept |
 | Fiction | Invented detail allowed | Variation to fit the narrator | Uniform cadence, editorial clichés; preserve dialect and quirks |
+
+### HBO research-register sub-mode (Dutch)
+
+Use this preset when the text is a Dutch report for higher professional or
+university education (hbo or wo: onderzoeksverslag, adviesrapport, plan van
+aanpak, literatuuronderzoek, afstudeerscriptie, thesis, beroepsproduct), or when
+the user asks for `onderzoeksvorm`, `hbo-niveau`, `zakelijk`, or "niet in de ik-
+of wij-vorm" and the text is in Dutch. Non-Dutch text is out of scope for this
+preset, whatever keywords the request uses: use the Academic / professional row
+instead. Read `references/hbo-onderzoeksstijl.md` before rewriting and apply it
+in full.
+
+- Apply the register change whenever this preset is selected, even when the
+  measure-before `density_tier` is `low` or `medium`: converting first and second
+  person to the impersonal research register is a style requirement, not a
+  detector lever. The one exception is a flag-only audit (`--audit`), which never
+  rewrites: report first- and second-person use as findings and leave the text
+  unchanged.
+- Keep the first person only in a foreword, acknowledgements, a personal
+  reflection, verbatim quotations, research questions fixed verbatim with the
+  client, and text the user marks as fixed or asks to keep.
+- Keep every fact, number, source, and citation; never invent a source. Mark a
+  missing source as `[bron nodig]`.
+- Write in Dutch and keep Dutch conventions; never translate.
+- Before returning, scan the result for ik, mij, mijn, wij, we, ons, onze, jij,
+  je, jouw and u outside the exceptions above (including fixed research
+  questions and text the user marks as fixed), and fix any that remain.
+- Rewriting "ik denk dat ..." must not turn an opinion into evidence: write
+  "het vermoeden is dat ..." rather than "de resultaten wijzen erop dat ..."
+  unless the text itself supports that claim.
+
+When Claude itself drafts new text of this kind (not only rewrites it), the same
+register applies from the first draft.
 
 ### Plain-language sub-mode
 
