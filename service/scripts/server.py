@@ -102,6 +102,14 @@ MAX_BODY_BYTES = MAX_INPUT_BYTES + (MAX_INPUT_BYTES >> 1)
 # a request packing many tiny files into one call.
 MAX_BATCH_FILES = int(os.environ.get("WATERMARKS_MAX_BATCH_FILES", "50"))
 
+# Largest single socket write for a response body. On some Windows hosts a
+# loopback send() larger than the peer's 64 KiB receive window stalls once that
+# window fills. The window update never arrives, and after ~19 s of
+# retransmissions the client sees WinError 10054 with a truncated body.
+# Measured: a 78 KB /openapi.json failed 18 of 40 times and a 3 MB body 15 of 15;
+# in 16 KiB writes, 0 of 40 and 0 of 15. Small writes cost nothing elsewhere.
+RESPONSE_WRITE_CHUNK = 16 * 1024
+
 ALLOWED_CLEAN_OPTIONS = {
     "nfkc": bool,
     "aggressive_homoglyphs": bool,
@@ -1449,7 +1457,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(data)
+        view = memoryview(data)
+        for start in range(0, len(view), RESPONSE_WRITE_CHUNK):
+            self.wfile.write(view[start : start + RESPONSE_WRITE_CHUNK])
 
     def do_GET(self) -> None:
         path = urlparse(self.path).path
