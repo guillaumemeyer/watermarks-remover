@@ -15,6 +15,9 @@ from pathlib import Path
 
 import pytest
 
+# Python 3.13+ has os.fchmod on Windows too, without POSIX mode semantics.
+POSIX_FILE_MODES = hasattr(os, "fchmod") and os.name != "nt"
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "service" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -189,7 +192,7 @@ def test_safe_write_bytes_creates_parent_dirs(tmp_path: Path):
     assert dest.read_bytes() == b"\x00\x01"
 
 
-@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="requires POSIX file mode support")
+@pytest.mark.skipif(not POSIX_FILE_MODES, reason="requires POSIX file mode support")
 def test_safe_write_bytes_preserves_existing_file_mode(tmp_path: Path):
     dest = tmp_path / "script.sh"
     dest.write_bytes(b"before")
@@ -201,7 +204,7 @@ def test_safe_write_bytes_preserves_existing_file_mode(tmp_path: Path):
     assert stat.S_IMODE(dest.stat().st_mode) == 0o755
 
 
-@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="requires POSIX file mode support")
+@pytest.mark.skipif(not POSIX_FILE_MODES, reason="requires POSIX file mode support")
 def test_safe_write_bytes_and_backup_path_clear_special_mode_bits(tmp_path: Path, monkeypatch):
     dest = tmp_path / "tool.sh"
     dest.write_bytes(b"before")
@@ -247,7 +250,7 @@ def test_safe_write_bytes_and_backup_path_clear_special_mode_bits(tmp_path: Path
     assert stat.S_IMODE(bak.stat().st_mode) == 0o755
 
 
-@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="requires POSIX file mode support")
+@pytest.mark.skipif(not POSIX_FILE_MODES, reason="requires POSIX file mode support")
 def test_safe_write_bytes_preserves_concurrent_permission_restriction(tmp_path: Path, monkeypatch):
     dest = tmp_path / "script.sh"
     dest.write_bytes(b"before")
@@ -270,7 +273,7 @@ def test_safe_write_bytes_preserves_concurrent_permission_restriction(tmp_path: 
     assert stat.S_IMODE(dest.stat().st_mode) == 0o640
 
 
-@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="requires POSIX file mode support")
+@pytest.mark.skipif(not POSIX_FILE_MODES, reason="requires POSIX file mode support")
 def test_safe_write_bytes_preserves_permission_restriction_at_replace(tmp_path: Path, monkeypatch):
     dest = tmp_path / "script.sh"
     dest.write_bytes(b"before")
@@ -288,7 +291,7 @@ def test_safe_write_bytes_preserves_permission_restriction_at_replace(tmp_path: 
     assert stat.S_IMODE(dest.stat().st_mode) == 0o640
 
 
-@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="requires POSIX file mode support")
+@pytest.mark.skipif(not POSIX_FILE_MODES, reason="requires POSIX file mode support")
 def test_safe_write_bytes_closes_temp_descriptor_when_source_open_fails(
     tmp_path: Path, monkeypatch
 ):
@@ -329,6 +332,18 @@ def test_safe_write_bytes_without_fchmod(tmp_path: Path, monkeypatch):
     assert not list(tmp_path.glob("*.tmp"))
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows-only os.replace semantics")
+def test_safe_write_bytes_replaces_existing_file_on_windows_with_fchmod(tmp_path: Path, monkeypatch):
+    # Python 3.13+ ships os.fchmod on Windows; the POSIX path keeps the
+    # destination open across os.replace, which Windows refuses (#490).
+    monkeypatch.setattr(os, "fchmod", lambda fd, mode: None, raising=False)
+    dest = tmp_path / "out.md"
+    dest.write_bytes(b"before")
+    safe_write_bytes(dest, b"after")
+    assert dest.read_bytes() == b"after"
+    assert not list(tmp_path.glob("*.tmp"))
+
+
 def test_backup_path_creates_bak_copy(tmp_path: Path):
     src = tmp_path / "doc.md"
     src.write_text("body")
@@ -339,7 +354,7 @@ def test_backup_path_creates_bak_copy(tmp_path: Path):
     assert src.read_text() == "body"
 
 
-@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="requires POSIX file mode support")
+@pytest.mark.skipif(not POSIX_FILE_MODES, reason="requires POSIX file mode support")
 def test_backup_path_preserves_source_mode(tmp_path: Path):
     src = tmp_path / "script.sh"
     src.write_text("#!/bin/sh\necho hi\n")

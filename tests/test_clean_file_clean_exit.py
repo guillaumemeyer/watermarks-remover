@@ -8,6 +8,9 @@ from pathlib import Path
 
 import pytest
 
+# Python 3.13+ has os.fchmod on Windows too, without POSIX mode semantics.
+POSIX_FILE_MODES = hasattr(os, "fchmod") and os.name != "nt"
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "service" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -69,7 +72,7 @@ def test_bak_not_overwritten_on_second_in_place_run(tmp_path: Path):
     assert bak.read_text(encoding="utf-8") == original_content
 
 
-@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="requires POSIX file mode support")
+@pytest.mark.skipif(not POSIX_FILE_MODES, reason="requires POSIX file mode support")
 def test_clean_file_in_place_noop_preserves_executable_mode_and_skips_backup(tmp_path: Path):
     clean_file_py = SCRIPTS / "clean_file.py"
     target = tmp_path / "s.sh"
@@ -92,7 +95,7 @@ def test_clean_file_in_place_noop_preserves_executable_mode_and_skips_backup(tmp
     assert "already clean" in proc.stderr.lower()
 
 
-@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="requires POSIX file mode support")
+@pytest.mark.skipif(not POSIX_FILE_MODES, reason="requires POSIX file mode support")
 def test_clean_file_in_place_preserves_executable_mode_on_changes(tmp_path: Path):
     clean_file_py = SCRIPTS / "clean_file.py"
     target = tmp_path / "s.sh"
