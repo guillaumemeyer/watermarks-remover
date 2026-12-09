@@ -1,9 +1,9 @@
 # HBO-onderzoeksstijl (Nederlands)
 
 Schrijfregels voor onderzoeksverslagen, adviesrapporten, plannen van aanpak,
-literatuuronderzoeken en afstudeerscripties op hbo-niveau. Pas deze regels toe
-tijdens de herschrijfstap (Layer B). Heeft de opleiding een eigen schrijfwijzer,
-dan gaat die voor op deze regels.
+literatuuronderzoeken en afstudeerscripties op hbo- of wo-niveau. Pas deze
+regels toe tijdens de herschrijfstap (Layer B). Heeft de opleiding een eigen
+schrijfwijzer, dan gaat die voor op deze regels.
 
 ## 1. Geen ik-, wij- of jij-vorm
 
@@ -18,7 +18,7 @@ Gebruik in plaats daarvan:
 | Wij hebben gekozen voor een enquête. | Voor dit onderzoek is gekozen voor een enquête. |
 | In dit hoofdstuk leg ik uit ... | Dit hoofdstuk beschrijft ... |
 | We zien dat de omzet daalt. | Uit de cijfers blijkt dat de omzet daalt. |
-| Ik denk dat ... | De resultaten wijzen erop dat ... |
+| Ik denk dat ... | Het vermoeden is dat ... / Een mogelijke verklaring is dat ... |
 | Als je kijkt naar tabel 2, ... | Tabel 2 laat zien dat ... |
 | Ik raad aan om ... | Aanbevolen wordt om ... / Het advies is om ... |
 
@@ -26,6 +26,10 @@ Kies bij voorkeur een zaak als onderwerp (`dit onderzoek`, `dit hoofdstuk`,
 `de resultaten`, `de analyse`, `tabel 3`). Gebruik de lijdende vorm waar die
 natuurlijk leest, maar stapel geen `er wordt ... worden`-zinnen achter elkaar.
 `De onderzoeker` mag een enkele keer, niet in elke alinea.
+
+Een mening blijft een mening. Maak van `ik denk` of `ik vind` geen uitspraak
+over resultaten of bronnen (`de resultaten wijzen erop`, `uit onderzoek blijkt`)
+als de tekst daar zelf geen onderbouwing voor geeft.
 
 **Uitzonderingen** (laat de ik-vorm staan):
 
@@ -83,5 +87,7 @@ natuurlijk leest, maar stapel geen `er wordt ... worden`-zinnen achter elkaar.
 ## Controle na het herschrijven
 
 Loop de tekst na op de woorden `ik`, `mij`, `mijn`, `wij`, `we`, `ons`, `onze`,
-`jij`, `je`, `jouw` en `u` buiten citaten en uitzonderingen. Elke treffer die
-overblijft is een fout, tenzij hij onder een uitzondering uit paragraaf 1 valt.
+`jij`, `je`, `jouw` en `u` buiten citaten, letterlijk vastgestelde
+onderzoeksvragen, tekst die de gebruiker als vast aanwijst en uitzonderingen.
+Elke treffer die overblijft is een fout, tenzij hij onder een uitzondering uit
+paragraaf 1 of paragraaf 6 valt.
