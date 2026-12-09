@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -378,10 +379,8 @@ def _fake_repo(tmp_path: Path, script: str) -> Path:
 
 
 def _kill(pid: int) -> None:
-    try:
+    with contextlib.suppress(OSError):
         os.kill(pid, signal.SIGTERM)
-    except OSError:
-        pass
 
 
 def test_start_launches_a_detached_local_service(tmp_path):
@@ -408,7 +407,9 @@ def test_start_launches_a_detached_local_service(tmp_path):
 def test_start_reports_a_crashing_service(tmp_path):
     port = _free_port()
     url = f"http://127.0.0.1:{port}"
-    repo = _fake_repo(tmp_path, "import sys\nprint('boom: port taken', file=sys.stderr)\nsys.exit(3)\n")
+    repo = _fake_repo(
+        tmp_path, "import sys\nprint('boom: port taken', file=sys.stderr)\nsys.exit(3)\n"
+    )
     try:
         with pytest.raises(wm.ClientError) as exc:
             wm.start_service(url, str(repo), "local", 20)

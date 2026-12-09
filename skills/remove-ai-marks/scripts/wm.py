@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import io
 import json
 import os
@@ -113,7 +114,7 @@ def auth_headers(url: str) -> dict[str, str]:
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """A redirect could forward the bearer token to another host: never follow one."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise urllib.error.HTTPError(
             req.full_url, code, f"refusing to follow redirect to {newurl}", headers, fp
         )
@@ -216,10 +217,10 @@ def find_repo(explicit: str | None = None) -> tuple[Path | None, list[str]]:
         candidates.append(Path.home() / "watermarks-remover")
     tried = []
     for candidate in candidates:
-        candidate = candidate.expanduser()
-        tried.append(str(candidate))
-        if _is_repo(candidate):
-            return candidate.resolve(), tried
+        path = candidate.expanduser()
+        tried.append(str(path))
+        if _is_repo(path):
+            return path.resolve(), tried
     return None, tried
 
 
@@ -443,8 +444,10 @@ def parse_options(pairs: list[str], options_json: str | None) -> dict[str, Any]:
 
 def default_output(path: Path) -> Path:
     """notes.md -> notes.cleaned.md; README -> README.cleaned."""
-    return path.with_name(f"{path.stem}.cleaned{path.suffix}") if path.suffix else path.with_name(
-        f"{path.name}.cleaned"
+    return (
+        path.with_name(f"{path.stem}.cleaned{path.suffix}")
+        if path.suffix
+        else path.with_name(f"{path.name}.cleaned")
     )
 
 
@@ -577,10 +580,8 @@ def _emit(payload: dict[str, Any]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
-        try:
+        with contextlib.suppress(AttributeError, ValueError):
             stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
-        except (AttributeError, ValueError):
-            pass
     args = build_parser().parse_args(argv)
     try:
         url = service_url(args.url)
