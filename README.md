@@ -1055,6 +1055,20 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/data" \
 The image installs a CPU torch; CUDA users should run `setup_markdiffusion.sh`
 on the host instead. Model downloads still hit the HF hub on first run.
 
+## Optional lightweight pixel perturbation (`--remove-pixel perturb`)
+
+For a fast, CPU-only alternative to diffusion regeneration, `clean_image.py --remove-pixel perturb` applies subtle noise, dithering, and clean codec re-encoding after metadata stripping. Callers must select this backend explicitly (`--remove-pixel perturb` on the CLI or `"remove_pixel": "perturb"` in HTTP `/clean` `options`); metadata-only cleaning never runs it automatically.
+
+- **Dependencies:** requires optional `Pillow` and `numpy` (`pip install pillow numpy`). No PyTorch or diffusion models are needed.
+- **Effects:** adds low-amplitude grain (`--perturb-noise-mode luminance_grain|gaussian|none`, `--perturb-noise-sigma` in `[0, 25]`), optional ordered or error-diffusion dithering (`--perturb-dither-mode bayer|floyd_steinberg|none`, `--perturb-dither-strength` in `[0, 0.25]`), and clean in-memory codec re-encoding (`--perturb-reencode-format png|jpeg|webp`, `--perturb-reencode-quality` in `[1, 100]`, `--perturb-reencode-passes` in `[1, 10]`). Noise, dithering, and lossy JPEG/WebP re-encoding alter pixel values and can introduce visible grain or compression artifacts at higher settings. Animated GIF/WebP inputs are rejected rather than silently flattened to a single frame.
+
+```bash
+python "$SCRIPTS/clean_image.py" shot.png \
+  -o shot.cleaned.png --remove-pixel perturb \
+  --perturb-noise-mode luminance_grain --perturb-noise-sigma 1.8 \
+  --perturb-dither-mode bayer --perturb-reencode-passes 1
+```
+
 ## Coverage matrix
 
 | Channel | Claude | Gemini/SynthID | Mistral | OpenAI | Open-LLM |
@@ -1237,6 +1251,7 @@ Vendor-provided checkers for verifying whether content carries AI provenance mar
 | Container/metadata strip | File provenance | See format table |
 | CtrlRegen pixel removal (optional) | Pixel-domain image marks (SynthID-class, StegaStamp, Tree-Ring, StableSignature) | External backend; heavy compute; conservative intensity default |
 | DiffusionPurification pixel removal (optional) | Pixel-domain image marks (Tree-Ring-class) | MarkDiffusion backend; blind regeneration (more drift than CtrlRegen); conservative intensity default |
+| Pixel perturbation (optional, explicit `--remove-pixel perturb`) | Low-level pixel/compression statistical signatures (best-effort) | Lightweight CPU backend (`Pillow` + `numpy`); adds subtle grain, dithering, and clean re-encoding; must be opted into explicitly |
 | Open-weight local models | Avoid re-stamping with origin model | Operational alternative |
 
 Matrix: [`skills/remove-ai-marks/references/removal-matrix.md`](skills/remove-ai-marks/references/removal-matrix.md).
