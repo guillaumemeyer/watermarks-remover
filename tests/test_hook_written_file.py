@@ -193,6 +193,68 @@ def test_backslash_pattern_matches_a_forward_slash_path(marked_file):
     assert result.stdout == ""
 
 
+def test_exclude_matches_a_session_relative_pattern(tmp_path):
+    # A user writes `docs/internal/*`, not the absolute path the hook receives.
+    docs_dir = tmp_path / "docs" / "internal"
+    docs_dir.mkdir(parents=True)
+    target = docs_dir / "note.md"
+    target.write_bytes(MARKED.read_bytes())
+
+    result = run_hook(write_event(target, cwd=tmp_path), "--exclude", "docs/internal/*")
+
+    assert result.returncode == EXIT_QUIET
+    assert result.stdout == ""
+
+
+def test_relative_pattern_does_not_match_a_path_outside_the_session(tmp_path):
+    outside = tmp_path / "elsewhere" / "docs" / "internal"
+    outside.mkdir(parents=True)
+    target = outside / "note.md"
+    target.write_bytes(MARKED.read_bytes())
+    project = tmp_path / "project"
+    project.mkdir()
+
+    result = run_hook(write_event(target, cwd=project), "--exclude", "docs/internal/*")
+
+    assert result.returncode == EXIT_SHOW_MODEL
+
+
+def test_repeated_exclude_flags_accumulate(tmp_path):
+    target = tmp_path / "draft.md"
+    target.write_bytes(MARKED.read_bytes())
+
+    result = run_hook(
+        write_event(target),
+        "--exclude",
+        "nope-*.md",
+        "--exclude",
+        str(target),
+    )
+
+    assert result.returncode == EXIT_QUIET
+    assert result.stdout == ""
+
+
+def test_cli_exclude_overrides_the_environment(marked_file):
+    # Precedence matches `--mode`: an explicit flag beats an inherited value,
+    # so a shell-wide exclude cannot silently win over the invocation.
+    result = run_hook(
+        write_event(marked_file),
+        "--exclude",
+        str(marked_file),
+        env={"WATERMARKS_HOOK_EXCLUDE": str(marked_file.parent / "other-*.md")},
+    )
+    assert result.returncode == EXIT_QUIET
+
+    result = run_hook(
+        write_event(marked_file),
+        "--exclude",
+        str(marked_file.parent / "other-*.md"),
+        env={"WATERMARKS_HOOK_EXCLUDE": str(marked_file)},
+    )
+    assert result.returncode == EXIT_SHOW_MODEL
+
+
 # --------------------------------------------------------------------------
 # clean mode
 # --------------------------------------------------------------------------
