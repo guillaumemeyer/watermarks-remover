@@ -219,16 +219,43 @@ def run_check(path: Path) -> int:
     return EXIT_SHOW_MODEL
 
 
+def _clean_target(path: Path) -> Path:
+    """Return the regular file to rewrite, following a symlink if there is one.
+
+    ``os.replace`` swaps the directory entry it is handed, so replacing a
+    symlink would leave the file the editor actually wrote untouched and turn
+    the link into a regular file. The tool call already followed the link when
+    it wrote, so clean its target and keep the link where it is.
+    """
+    if not path.is_symlink():
+        return path
+    try:
+        target = path.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise OSError(f"refusing to clean symlink {path}: cannot resolve its target") from exc
+    if not target.is_file():
+        raise OSError(f"refusing to clean symlink {path}: {target} is not a regular file")
+    return target
+
+
 def run_clean(path: Path) -> int:
+    try:
+        target = _clean_target(path)
+    except OSError as exc:
+        eprint(f"watermarks-remover: {exc}")
+        return EXIT_HOOK_ERROR
+
     # Clean to a sibling temp file and swap only on a real difference: this
     # hook fires on every write, and rewriting identical bytes would churn
     # mtimes and retrigger file watchers on files that were already clean.
-    handle, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    # The temp file lives beside the target, not the link, so the rename stays
+    # on one filesystem and the link survives.
+    handle, temp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
     os.close(handle)
     temp_path = Path(temp_name)
     try:
         proc = subprocess.run(
-            [sys.executable, str(CLEAN_FILE_PY), str(path), "-o", str(temp_path), "--json"],
+            [sys.executable, str(CLEAN_FILE_PY), str(target), "-o", str(temp_path), "--json"],
             capture_output=True,
             text=True,
             check=False,
@@ -263,7 +290,7 @@ def run_clean(path: Path) -> int:
             return EXIT_HOOK_ERROR
 
         residual = result.get("still_has_c2pa") or result.get("still_has_ai_metadata")
-        if temp_path.read_bytes() == path.read_bytes():
+        if temp_path.read_bytes() == target.read_bytes():  # NOSONAR
             if residual:
                 findings = result.get("post_findings") or []
                 detail = "; ".join(str(finding) for finding in findings) or _describe(result)
@@ -279,8 +306,11 @@ def run_clean(path: Path) -> int:
 
         # mkstemp creates the temp file 0600; without this the swap would strip
         # the original's permissions, silently de-executabling a script.
-        shutil.copymode(path, temp_path)
-        os.replace(temp_path, path)
+        # S8707: this path is the hook's contract — it is the file the tool
+        # just wrote, and following it is the point of the fix — so a
+        # "traversal" here is the intended target, not an escape.
+        shutil.copymode(target, temp_path)  # NOSONAR
+        os.replace(temp_path, target)  # NOSONAR
     finally:
         temp_path.unlink(missing_ok=True)
 
