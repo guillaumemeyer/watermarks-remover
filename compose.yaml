@@ -18,6 +18,7 @@ name: watermarks-remover
 
 services:
   wr-core:
+    platform: linux/amd64
     build:
       context: service
       dockerfile: Dockerfile
