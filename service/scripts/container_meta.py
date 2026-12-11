@@ -28,6 +28,7 @@ from xml.etree import ElementTree as ET
 from common import (
     c2patool_probe_note,
     classify_finding_confidence,
+    decode_utf8_bom,
     safe_arg,
     safe_write_bytes,
     safe_write_text,
@@ -308,8 +309,12 @@ def detect_container_format(path: Path, data: bytes | None = None) -> str:
     if data is not None:
         if data[:4] == b"%PDF":
             return "pdf"
-        if data[:100].lstrip().startswith(b"<") and b"svg" in data[:500].lower():
-            return "svg"
+        if data[:100].lstrip().startswith(b"<"):
+            prefix_lower = data[:500].lower()
+            if b"<!doctype html" in prefix_lower or b"<html" in prefix_lower:
+                return "html"
+            if re.search(rb"<svg[\s>]", prefix_lower):
+                return "svg"
         if data[:2] == b"PK":
             # zip-based; sniff
             try:
@@ -818,11 +823,13 @@ def clean_markdown(text: str) -> tuple[str, list[str]]:
     if m:
         block = m.group(1)
         body = text[m.end() :]
+        newline = "\r\n" if "\r\n" in block else "\n"
         block_lines = block.splitlines()
         rows = _parse_simple_yaml_keys(block)
         row_at = {i: n for n, (_k, _l, i) in enumerate(rows)}
         kept: list[str] = []
         dropping = False  # inside the nested block of a dropped top-level key
+        dropped_any = False
         is_agent = _is_agent_frontmatter([k for k, _l, _i in rows])
         for li, line in enumerate(block_lines):
             stripped = line.strip()
@@ -857,20 +864,27 @@ def clean_markdown(text: str) -> tuple[str, list[str]]:
             elif key.lower() in AI_FRONTMATTER_KEYS or AI_META_NAME_RE.search(key):
                 actions.append(f"drop frontmatter key: {key}")
                 dropping = True
+                dropped_any = True
                 continue
             if named_value_is_ai(key, val):
                 actions.append(f"drop frontmatter key (value hit): {key}")
                 dropping = True
+                dropped_any = True
                 continue
 
             dropping = False
             kept.append(line)
-        new_block = "\n".join(kept).strip("\n")
-        if new_block:
-            out = f"---\n{new_block}\n---\n{body}"
+        if not dropped_any:
+            # Preserve the original frontmatter block byte-for-byte (including CRLF
+            # line endings) when no provenance field was removed.
+            out = text
         else:
-            out = body.lstrip("\n")
-            actions.append("removed empty frontmatter block")
+            new_block = newline.join(kept).strip("\r\n")
+            if new_block:
+                out = f"---{newline}{new_block}{newline}---{newline}{body}"
+            else:
+                out = body
+                actions.append("removed empty frontmatter block")
     else:
         out = text
 
@@ -1198,7 +1212,9 @@ def _latex_pdfinfo_items(arg: str) -> list[tuple[str, str, int, int]]:
 def _latex_entry_class(key: str, value: str | None) -> tuple[bool, bool, bool]:
     r"""Return (ai, c2pa, clear) for one \hypersetup/\pdfinfo entry."""
     lkey = key.lower().lstrip("/")
-    ai = bool(AI_META_NAME_RE.search(key) or (value and AI_META_NAME_RE.search(value)))
+    norm_key = lkey[3:] if lkey.startswith("pdf") else lkey
+    raw_val = value.strip("{}()").strip() if value else ""
+    ai = bool(AI_META_NAME_RE.search(key) or (value and named_value_is_ai(norm_key, raw_val)))
     c2pa = bool(_C2PA_RE.search(key) or (value and _C2PA_RE.search(value)))
     clear = lkey in _CLEAR_HYPER_KEYS or lkey in _CLEAR_PDFINFO_KEYS
     return ai, c2pa, clear
@@ -1262,7 +1278,7 @@ def _latex_comment_class(line: str) -> tuple[bool, str, bool]:
     Aggressive: drop AI-provenance comment lines, % !TEX tooling comments, and
     Emacs/Vim modelines. Ordinary documentation comments survive.
     """
-    if AI_META_NAME_RE.search(line):
+    if _comment_is_provenance(line):
         return True, "AI markers", True
     if _LATEX_MAGIC_COMMENT_RE.search(line):
         return True, "magic comment", False
@@ -1646,6 +1662,145 @@ def _script_tag_is_jsonld(open_tag: str) -> bool:
     return False
 
 
+_DATA_AI_ATTR_NAME_RE = re.compile(r"data-ai(?:[-_][\w-]*)?", re.I)
+
+
+def _find_start_tag_end(text: str, start: int) -> int:
+    """End index (exclusive) of the start tag at 'start', or -1 if unterminated.
+
+    Quote-aware: a '>' inside a quoted attribute value does not end the tag.
+    A quote only opens a quoted region right after '=' (whitespace between
+    allowed), so quotes inside unquoted values stay literal. Linear, like
+    _find_tag_end, but reports unterminated tags instead of swallowing the
+    rest of the document.
+    """
+    i, n = start + 1, len(text)
+    while i < n:
+        c = text[i]
+        if c == ">":
+            return i + 1
+        if c in "\"'":
+            j = i - 1
+            while j > start and text[j] in _HTML_SPACE:
+                j -= 1
+            if text[j] != "=":
+                # Literal quote inside an unquoted value: not a region opener.
+                i += 1
+                continue
+            quote = c
+            i += 1
+            while i < n and text[i] != quote:
+                i += 1
+            if i >= n:
+                return -1  # the quoted value never closes
+            i += 1  # skip closing quote
+        else:
+            i += 1
+    return -1
+
+
+def _iter_start_tags(text: str) -> Iterator[tuple[int, int]]:
+    """Yield (start, end) for start tags: '<' + letter, closed by '>'.
+
+    Comments, doctypes and closing tags do not start a tag. An unterminated
+    tag swallows the rest of the document (like _iter_script_blocks), so a
+    flood of openers with no '>' costs one pass, not a rescan per opener.
+    """
+    i, n = 0, len(text)
+    while i < n:
+        lt = text.find("<", i)
+        if lt < 0 or lt + 1 >= n:
+            return
+        if not text[lt + 1].isalpha():
+            i = lt + 1
+            continue
+        end = _find_start_tag_end(text, lt)
+        if end < 0:
+            return
+        yield lt, end
+        i = end
+
+
+def _data_ai_attr_spans(tag: str) -> list[tuple[int, int]]:
+    """Locate data-ai* attribute units (name + quoted value) in one start tag.
+
+    Quote-aware like _script_tag_is_jsonld: attribute names are read only
+    outside quoted values, so `data-ai=` inside another attribute's value is
+    not found. The separator group keeps the match to the bare `data-ai`
+    attribute or a `data-ai-*`/`data-ai_*` provenance name; without it,
+    `data-aid` / `data-airline` matched too (issue #395).
+    """
+    spans: list[tuple[int, int]] = []
+    i, n = 1, len(tag)  # skip '<'
+    while i < n and tag[i] not in _HTML_SPACE + "/>":  # tag name
+        i += 1
+    while i < n:
+        unit_start = i
+        while i < n and tag[i] in _HTML_SPACE:
+            i += 1
+        if i >= n or tag[i] == ">":
+            break
+        name_start = i
+        while i < n and tag[i] not in "=" + _HTML_SPACE + "/>":
+            i += 1
+        name = tag[name_start:i]
+        while i < n and tag[i] in _HTML_SPACE:
+            i += 1
+        quoted = False
+        closed = False
+        if i < n and tag[i] == "=":
+            i += 1
+            while i < n and tag[i] in _HTML_SPACE:
+                i += 1
+            if i < n and tag[i] in "\"'":
+                quote = tag[i]
+                quoted = True
+                i += 1
+                while i < n and tag[i] != quote:
+                    i += 1
+                closed = i < n
+                i += 1  # skip closing quote
+            else:
+                while i < n and tag[i] not in _HTML_SPACE + ">":
+                    i += 1
+        if i == unit_start:
+            i += 1  # stray char, e.g. the '/' of a self-closing tag
+            continue
+        if quoted and closed and _DATA_AI_ATTR_NAME_RE.fullmatch(name):
+            spans.append((unit_start, i))
+    return spans
+
+
+def _drop_data_ai_attrs_from_start_tags(text: str) -> tuple[str, int]:
+    """Strip data-ai* attributes, but only inside real start tags.
+
+    The earlier full-document pattern also deleted `data-ai="..."` written in
+    body prose, losing visible text; scoping to start tags keeps it intact.
+    """
+    parts: list[str] = []
+    total = 0
+    last = 0
+    for tag_start, tag_end in _iter_start_tags(text):
+        tag = text[tag_start:tag_end]
+        spans = _data_ai_attr_spans(tag)
+        if not spans:
+            continue
+        parts.append(text[last:tag_start])
+        last = tag_end
+        tag_parts: list[str] = []
+        tag_last = 0
+        for s, e in spans:
+            tag_parts.append(tag[tag_last:s])
+            tag_last = e
+        tag_parts.append(tag[tag_last:])
+        parts.append("".join(tag_parts))
+        total += len(spans)
+    if not total:
+        return text, 0
+    parts.append(text[last:])
+    return "".join(parts), total
+
+
 def inspect_html(text: str) -> tuple[bool, bool, list[str], dict]:
     findings: list[str] = []
     has_ai = False
@@ -1675,12 +1830,17 @@ def inspect_html(text: str) -> tuple[bool, bool, list[str], dict]:
         findings.append(f"comment: {block[:120]}")
         if re.search(r"c2pa|content.?credential", block, re.I):
             has_c2pa = True
-    # data-ai* attributes. The optional separator group keeps the match to
-    # the bare `data-ai` attribute or a `data-ai-*`/`data-ai_*` provenance name;
-    # without it, `data-aid` / `data-airline` matched too (issue #395).
-    for m in re.finditer(r"\bdata-ai(?:[-_][\w-]*)?\s*=\s*[\"'][^\"']*[\"']", text, re.I):
-        has_ai = True
-        findings.append(f"attr: {m.group(0)[:80]}")
+    # data-ai* attributes, scoped to real attributes inside start tags: quoted
+    # values are read as one unit (either quote character, line breaks
+    # included), so a value holding the other quote is matched whole (same
+    # class as #373), and `data-ai="..."` written in body prose -- visible
+    # text, not provenance -- stays out of the report (follow-up finding on
+    # the earlier full-document pattern).
+    for tag_start, tag_end in _iter_start_tags(text):
+        tag = text[tag_start:tag_end]
+        for attr_start, attr_end in _data_ai_attr_spans(tag):
+            has_ai = True
+            findings.append(f"attr: {tag[attr_start:attr_end].strip()[:80]}")
 
     uri_c2pa, uri_ai, uri_findings = _inspect_embedded_data_uris(text)
     if uri_c2pa:
@@ -1730,7 +1890,9 @@ def clean_html(text: str) -> tuple[str, list[str]]:
     out, n = _drop_provenance_comments(out)
     if n:
         actions.append(f"drop AI provenance comment x{n}")
-    out2, n = re.subn(r"\sdata-ai(?:[-_][\w-]*)?\s*=\s*[\"'][^\"']*[\"']", "", out, flags=re.I)
+    # Tag-scoped like the inspect scan: the full-document pattern also
+    # deleted `data-ai="..."` written in body prose.
+    out2, n = _drop_data_ai_attrs_from_start_tags(out)
     if n:
         actions.append(f"drop data-ai* attributes x{n}")
         out = out2
@@ -4562,13 +4724,13 @@ def inspect_container(
     elif fmt == "html":
         # surrogateescape, not replace: clean_container() decodes the same way,
         # and U+FFFD substitutions would make the two disagree on the counts.
-        body = data.decode("utf-8", errors="surrogateescape")
+        body, _ = decode_utf8_bom(data)
         has_c2pa, has_ai, findings, details = inspect_html(body)
     elif fmt == "markdown":
-        body = data.decode("utf-8", errors="surrogateescape")
+        body, _ = decode_utf8_bom(data)
         has_c2pa, has_ai, findings, details = inspect_markdown(body)
     elif fmt == "latex":
-        body = data.decode("utf-8", errors="surrogateescape")
+        body, _ = decode_utf8_bom(data)
         has_c2pa, has_ai, findings, details = inspect_latex(body)
     else:
         has_c2pa, has_ai, findings = False, False, [f"unsupported container: {fmt}"]
@@ -4731,7 +4893,7 @@ def clean_container(
         )
         safe_write_bytes(dest, cleaned)
     elif fmt == "html":
-        text = data.decode("utf-8", errors="surrogateescape")
+        text, has_bom = decode_utf8_bom(data)
         text, actions = clean_html(text)
         if also_layer_a_text:
             text2, stats = clean_text(text, normalize_spaces=normalize_spaces)
@@ -4740,9 +4902,9 @@ def clean_container(
                     f"layer A text: removed={stats['removed_count']} replaced={stats['replaced_count']}"
                 )
                 text = text2
-        safe_write_text(dest, text)
+        safe_write_text(dest, text, bom=has_bom)
     elif fmt == "markdown":
-        text = data.decode("utf-8", errors="surrogateescape")
+        text, has_bom = decode_utf8_bom(data)
         text, actions = clean_markdown(text)
         if also_layer_a_text:
             text2, stats = clean_text(text, normalize_spaces=normalize_spaces)
@@ -4751,9 +4913,9 @@ def clean_container(
                     f"layer A text: removed={stats['removed_count']} replaced={stats['replaced_count']}"
                 )
                 text = text2
-        safe_write_text(dest, text)
+        safe_write_text(dest, text, bom=has_bom)
     elif fmt == "latex":
-        text = data.decode("utf-8", errors="surrogateescape")
+        text, has_bom = decode_utf8_bom(data)
         text, actions = clean_latex(text)
         if also_layer_a_text:
             text2, stats = clean_text(text, normalize_spaces=normalize_spaces)
@@ -4762,7 +4924,7 @@ def clean_container(
                     f"layer A text: removed={stats['removed_count']} replaced={stats['replaced_count']}"
                 )
                 text = text2
-        safe_write_text(dest, text)
+        safe_write_text(dest, text, bom=has_bom)
     else:
         raise ValueError(f"unsupported container format: {fmt}")
 
