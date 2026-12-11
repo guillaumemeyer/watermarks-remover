@@ -24,6 +24,7 @@ after the tool has already run.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import os
 import shlex
@@ -99,6 +100,56 @@ def target_path(payload: dict) -> Path | None:
     return path
 
 
+def resolve_excludes(requested: str | None) -> list[str]:
+    """CLI flag first, then the plugin option, then the env var.
+
+    Each source is a comma- or newline-separated list of glob patterns. Like the
+    mode, the exclude list is never interpolated into hooks.json: Claude Code
+    exports a set plugin option as CLAUDE_PLUGIN_OPTION_<KEY>, and an unset one
+    simply falls through to the environment variable and then to no excludes.
+    """
+    for candidate in (
+        requested,
+        os.environ.get("CLAUDE_PLUGIN_OPTION_HOOK_EXCLUDE"),
+        os.environ.get("WATERMARKS_HOOK_EXCLUDE"),
+    ):
+        raw = (candidate or "").strip()
+        if not raw:
+            continue
+        patterns = [item.strip() for item in raw.replace("\n", ",").split(",")]
+        return [pattern for pattern in patterns if pattern]
+    return []
+
+
+def is_excluded(path: Path, patterns: list[str]) -> bool:
+    """True when *path* matches any glob in *patterns*.
+
+    Both the native and POSIX spellings are compared, so the same pattern works
+    whether the user wrote it with `~`, forward slashes, or Windows separators.
+    A pattern whose `~user` prefix cannot be resolved is skipped instead of
+    aborting the whole list, and the backslash spelling is tried as a second
+    interpretation without rewriting the native one.
+    """
+    if not patterns:
+        return False
+    targets = {str(path), path.as_posix()}
+    for raw in patterns:
+        spellings = [raw]
+        alternate = raw.replace("\\", "/")
+        if alternate != raw:
+            spellings.append(alternate)
+        for spelling in spellings:
+            try:
+                expanded = Path(spelling).expanduser()
+            except RuntimeError:
+                # Unresolvable `~user`: no real path can match this spelling.
+                continue
+            for candidate in {str(expanded), expanded.as_posix()}:
+                if any(fnmatch.fnmatch(target, candidate) for target in targets):
+                    return True
+    return False
+
+
 def _emit(system_message: str, additional_context: str | None = None) -> None:
     """Print the PostToolUse JSON the harness reads from stdout."""
     output: dict[str, object] = {
@@ -114,6 +165,12 @@ def run_check(path: Path) -> int:
     # scan_file/is_actionable are audit_dir.py's own per-file logic, so this
     # hook, the pre-commit gate, and the CI SARIF export agree on what counts.
     item = scan_file(path)
+    if item.get("status") == "service_unavailable" or item.get("error") == "service_unavailable":
+        detail = item.get("detail") or "service unavailable"
+        _emit(f"watermarks-remover: {path.name}: service_unavailable ({detail})")
+        eprint(f"watermarks-remover: {path}: service_unavailable ({detail})")
+        return EXIT_HOOK_ERROR
+
     if item.get("kind") == "unknown" or not is_actionable(item):
         return EXIT_QUIET
 
@@ -172,6 +229,15 @@ def run_clean(path: Path) -> int:
         if not isinstance(result, dict) or proc.returncode not in (0, 1):
             detail = proc.stderr.strip() or "clean produced no usable report"
             eprint(f"watermarks-remover: {path}: {detail}")
+            return EXIT_HOOK_ERROR
+
+        if (
+            result.get("status") == "service_unavailable"
+            or result.get("error") == "service_unavailable"
+        ):
+            detail = result.get("detail") or "service unavailable"
+            _emit(f"watermarks-remover: {path.name}: service_unavailable ({detail})")
+            eprint(f"watermarks-remover: {path}: service_unavailable ({detail})")
             return EXIT_HOOK_ERROR
 
         residual = result.get("still_has_c2pa") or result.get("still_has_ai_metadata")
@@ -238,6 +304,15 @@ def main(argv: list[str] | None = None) -> int:
             "CLAUDE_PLUGIN_OPTION_HOOK_MODE, then WATERMARKS_HOOK_MODE, then check."
         ),
     )
+    parser.add_argument(
+        "--exclude",
+        default=None,
+        help=(
+            "Comma-separated glob patterns for paths this hook must ignore. Falls "
+            "back to CLAUDE_PLUGIN_OPTION_HOOK_EXCLUDE, then WATERMARKS_HOOK_EXCLUDE, "
+            "then no excludes."
+        ),
+    )
     args = parser.parse_args(argv)
 
     raw = sys.stdin.read()
@@ -253,7 +328,11 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_HOOK_ERROR
 
     path = target_path(payload)
-    if path is None or not path.is_file():
+    if path is None:
+        return EXIT_QUIET
+    if is_excluded(path, resolve_excludes(args.exclude)):
+        return EXIT_QUIET
+    if not path.is_file():
         return EXIT_QUIET
     if path.stat().st_size > MAX_INPUT_BYTES:
         return EXIT_QUIET
