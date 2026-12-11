@@ -100,39 +100,61 @@ def target_path(payload: dict) -> Path | None:
     return path
 
 
-def resolve_excludes(requested: str | None) -> list[str]:
-    """CLI flag first, then the plugin option, then the env var.
+def _split_patterns(values: list[str]) -> list[str]:
+    """Flatten comma- and newline-separated globs into a clean list."""
+    patterns: list[str] = []
+    for value in values:
+        for item in (value or "").replace("\n", ",").split(","):
+            pattern = item.strip()
+            if pattern:
+                patterns.append(pattern)
+    return patterns
 
-    Each source is a comma- or newline-separated list of glob patterns. Like the
-    mode, the exclude list is never interpolated into hooks.json: Claude Code
-    exports a set plugin option as CLAUDE_PLUGIN_OPTION_<KEY>, and an unset one
-    simply falls through to the environment variable and then to no excludes.
+
+def resolve_excludes(requested: list[str] | None = None) -> list[str]:
+    """CLI flags first, then the plugin option, then the env var.
+
+    Each source is a comma- or newline-separated list of glob patterns, and the
+    first source carrying any pattern wins — so `--exclude` overrides an
+    inherited environment value exactly as `--mode` does. Like the mode, the
+    list is never interpolated into hooks.json: Claude Code exports a set plugin
+    option as CLAUDE_PLUGIN_OPTION_<KEY>, and an unset one simply falls through
+    to the environment variable and then to no excludes.
     """
-    for candidate in (
-        requested,
-        os.environ.get("CLAUDE_PLUGIN_OPTION_HOOK_EXCLUDE"),
-        os.environ.get("WATERMARKS_HOOK_EXCLUDE"),
+    for values in (
+        requested or [],
+        [os.environ.get("CLAUDE_PLUGIN_OPTION_HOOK_EXCLUDE") or ""],
+        [os.environ.get("WATERMARKS_HOOK_EXCLUDE") or ""],
     ):
-        raw = (candidate or "").strip()
-        if not raw:
-            continue
-        patterns = [item.strip() for item in raw.replace("\n", ",").split(",")]
-        return [pattern for pattern in patterns if pattern]
+        patterns = _split_patterns(values)
+        if patterns:
+            return patterns
     return []
 
 
-def is_excluded(path: Path, patterns: list[str]) -> bool:
+def is_excluded(path: Path, patterns: list[str], cwd: Path | None = None) -> bool:
     """True when *path* matches any glob in *patterns*.
 
     Both the native and POSIX spellings are compared, so the same pattern works
     whether the user wrote it with `~`, forward slashes, or Windows separators.
     A pattern whose `~user` prefix cannot be resolved is skipped instead of
     aborting the whole list, and the backslash spelling is tried as a second
-    interpretation without rewriting the native one.
+    interpretation without rewriting the native one. When *cwd* is given, the
+    path is also compared in its session-relative form, so `docs/internal/*`
+    excludes a file written there without the user repeating the absolute path.
     """
     if not patterns:
         return False
     targets = {str(path), path.as_posix()}
+    if cwd is not None:
+        for base in {cwd, Path(os.path.realpath(cwd))}:
+            try:
+                relative = path.relative_to(base)
+            except ValueError:
+                continue
+            targets.add(str(relative))
+            targets.add(relative.as_posix())
+
     for raw in patterns:
         spellings = [raw]
         alternate = raw.replace("\\", "/")
@@ -306,11 +328,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--exclude",
-        default=None,
+        action="append",
+        default=[],
+        metavar="GLOB",
         help=(
-            "Comma-separated glob patterns for paths this hook must ignore. Falls "
-            "back to CLAUDE_PLUGIN_OPTION_HOOK_EXCLUDE, then WATERMARKS_HOOK_EXCLUDE, "
-            "then no excludes."
+            "Glob pattern(s) of paths this hook must ignore; repeat the flag for "
+            "several patterns. Comma-separated lists also work. Overrides "
+            "CLAUDE_PLUGIN_OPTION_HOOK_EXCLUDE and WATERMARKS_HOOK_EXCLUDE, which "
+            "are comma- or newline-separated."
         ),
     )
     args = parser.parse_args(argv)
@@ -330,7 +355,11 @@ def main(argv: list[str] | None = None) -> int:
     path = target_path(payload)
     if path is None:
         return EXIT_QUIET
-    if is_excluded(path, resolve_excludes(args.exclude)):
+    cwd_raw = payload.get("cwd")
+    # Same fallback target_path uses, so relative patterns resolve against the
+    # directory the payload was written from.
+    cwd = Path(cwd_raw).expanduser() if isinstance(cwd_raw, str) and cwd_raw.strip() else Path.cwd()
+    if is_excluded(path, resolve_excludes(args.exclude), cwd=cwd):
         return EXIT_QUIET
     if not path.is_file():
         return EXIT_QUIET
