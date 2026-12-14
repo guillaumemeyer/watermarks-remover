@@ -30,6 +30,6 @@ matplotlib==3.11.1
 Cython==3.3.2
 numpy==2.5.3
 scipy==1.18.1
-scikit-learn==1.9.0
+scikit-learn==1.10.0
 huggingface_hub==1.27.0
 Pillow==13.0.0
