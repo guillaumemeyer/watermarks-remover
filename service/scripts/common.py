@@ -130,7 +130,7 @@ TEXT_TOOL_ADVICE = (
 # and classify() has already ruled out every known container, so pointing back
 # at them would be circular.
 ROUTER_ADVICE = (
-    "These bytes match no supported text, image or container format.",
+    "These bytes match no supported text, image, audio, video or container format.",
     "Pass --force-text to handle them as text anyway, or --as to force a format.",
 )
 
@@ -154,14 +154,36 @@ def guard_binary(
     raise SystemExit(2)
 
 
-def read_text_input(
+UTF8_BOM = b"\xef\xbb\xbf"
+
+
+def decode_utf8_bom(data: bytes) -> tuple[str, bool]:
+    """Decode UTF-8 bytes with surrogateescape, separating a leading UTF-8 BOM.
+
+    A leading ``EF BB BF`` byte order mark is an encoding signature (required by
+    tools such as Windows PowerShell 5.1 and Excel CSV), not a Layer A ``U+FEFF``
+    carrier. Any ``U+FEFF`` after offset 0 stays in the decoded text so
+    inspectors and cleaners still report and strip embedded carriers.
+    """
+    if data.startswith(UTF8_BOM):
+        return data[len(UTF8_BOM) :].decode("utf-8", errors="surrogateescape"), True
+    return data.decode("utf-8", errors="surrogateescape"), False
+
+
+def encode_utf8_bom(text: str, *, bom: bool = False) -> bytes:
+    """Encode *text* as UTF-8 with surrogateescape, restoring a leading UTF-8 BOM if requested."""
+    raw = text.encode("utf-8", errors="surrogateescape")
+    return UTF8_BOM + raw if bom else raw
+
+
+def read_text_input_with_bom(
     path: str | None,
     *,
     allow_binary: bool = False,
     advice: tuple[str, ...] | None = None,
-) -> str:
+) -> tuple[str, bool]:
     if path is None or path == "-":
-        return _read_stdin_capped(allow_binary=allow_binary, advice=advice)
+        return _read_stdin_capped(allow_binary=allow_binary, advice=advice), False
     p = Path(path)
     try:
         st = p.stat()
@@ -189,7 +211,21 @@ def read_text_input(
         eprint(f"refusing input larger than {MAX_INPUT_BYTES} bytes: {path}")
         raise SystemExit(2)
     guard_binary(data, str(path), allow_binary=allow_binary, advice=advice)
-    return data.decode("utf-8", errors="surrogateescape")
+    return decode_utf8_bom(data)
+
+
+def read_text_input(
+    path: str | None,
+    *,
+    allow_binary: bool = False,
+    advice: tuple[str, ...] | None = None,
+) -> str:
+    text, _has_bom = read_text_input_with_bom(
+        path,
+        allow_binary=allow_binary,
+        advice=advice,
+    )
+    return text
 
 
 def _read_stdin_capped(
@@ -243,13 +279,13 @@ def _read_stdin_capped(
     return b"".join(chunks).decode("utf-8", errors="surrogateescape")
 
 
-def write_text_output(text: str, path: str | None) -> None:
+def write_text_output(text: str, path: str | None, *, bom: bool = False) -> None:
     if path is None or path == "-":
         sys.stdout.write(text)
         if text and not text.endswith("\n"):
             sys.stdout.write("\n")
         return
-    safe_write_text(path, text)
+    safe_write_text(path, text, bom=bom)
 
 
 def _default_file_mode() -> int:
@@ -271,28 +307,90 @@ def safe_write_bytes(path: str | Path, data: bytes) -> None:
     dest = Path(path)
     parent = dest.parent
     parent.mkdir(parents=True, exist_ok=True)
-    if dest.is_symlink():
-        raise OSError(f"refusing to write through symlink: {dest}")
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=str(parent))
     try:
-        # mkstemp creates 0600; restore the umask-default mode so outputs
-        # keep normal permissions. Windows has no fchmod and no POSIX mode
-        # bits to restore, so the call is skipped there.
-        if hasattr(os, "fchmod"):
-            os.fchmod(fd, _default_file_mode())
+        existing_stat = dest.lstat()
+    except FileNotFoundError:
+        existing_stat = None
+        existing_mode = None
+    else:
+        if stat.S_ISLNK(existing_stat.st_mode):
+            raise OSError(f"refusing to write through symlink: {dest}")
+        existing_mode = stat.S_IMODE(existing_stat.st_mode) & 0o777
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=str(parent))
+    source_fd = None
+    try:
         with os.fdopen(fd, "wb") as f:
+            if existing_stat is not None and hasattr(os, "fchmod"):
+                # Keep a metadata-only handle to the original inode so a chmod
+                # racing with os.replace can still be observed after replacement.
+                source_flags = getattr(os, "O_PATH", getattr(os, "O_EVTONLY", os.O_RDONLY))
+                source_fd = os.open(dest, source_flags | getattr(os, "O_NOFOLLOW", 0))
+                source_open_stat = os.fstat(source_fd)
+                if stat.S_ISLNK(source_open_stat.st_mode) or (
+                    source_open_stat.st_dev,
+                    source_open_stat.st_ino,
+                ) != (existing_stat.st_dev, existing_stat.st_ino):
+                    raise OSError(f"destination changed while writing: {dest}")
+            # mkstemp creates 0600. Preserve an existing destination's ordinary
+            # permission bits (0o777, clearing setuid/setgid/sticky), or use the
+            # umask-default mode for a new file. Apply the mode after writing.
             f.write(data)
             f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_name, dest)
+            # Windows has no fchmod or POSIX mode bits to restore.
+            if hasattr(os, "fchmod"):
+                mode = existing_mode if existing_mode is not None else _default_file_mode()
+                os.fchmod(f.fileno(), mode)
+                os.fsync(f.fileno())
+                if existing_stat is not None:
+                    # Re-read immediately before replacement. If another
+                    # process tightened or otherwise changed the mode while
+                    # this temp file was being written, carrying forward the
+                    # initial lstat mode would silently undo that change.
+                    try:
+                        current_stat = dest.lstat()
+                    except FileNotFoundError:
+                        raise OSError(f"destination changed while writing: {dest}") from None
+                    if stat.S_ISLNK(current_stat.st_mode):
+                        raise OSError(f"refusing to write through symlink: {dest}")
+                    if (current_stat.st_dev, current_stat.st_ino) != (
+                        existing_stat.st_dev,
+                        existing_stat.st_ino,
+                    ):
+                        raise OSError(f"destination changed while writing: {dest}")
+                    current_mode = stat.S_IMODE(current_stat.st_mode) & 0o777
+                    if current_mode != mode:
+                        os.fchmod(f.fileno(), current_mode)
+                        os.fsync(f.fileno())
+                        mode = current_mode
+                # POSIX permits replacing an open temp file. Keep the final
+                # mode check adjacent to replacement; Windows closes it first.
+                os.replace(tmp_name, dest)
+                if source_fd is not None:
+                    # A chmod can land after the final path check but before
+                    # os.replace. Intersect the current modes on both inodes
+                    # so that a restriction at that boundary survives.
+                    source_mode = stat.S_IMODE(os.fstat(source_fd).st_mode) & 0o777
+                    replacement_mode = stat.S_IMODE(os.fstat(f.fileno()).st_mode) & 0o777
+                    current_mode = mode & source_mode & replacement_mode
+                    if current_mode != replacement_mode:
+                        os.fchmod(f.fileno(), current_mode)
+                        os.fsync(f.fileno())
+            else:
+                os.fsync(f.fileno())
+        if not hasattr(os, "fchmod"):
+            os.replace(tmp_name, dest)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp_name)
         raise
+    finally:
+        if source_fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(source_fd)
 
 
-def safe_write_text(path: str | Path, text: str) -> None:
-    safe_write_bytes(path, text.encode("utf-8", errors="surrogateescape"))
+def safe_write_text(path: str | Path, text: str, *, bom: bool = False) -> None:
+    safe_write_bytes(path, encode_utf8_bom(text, bom=bom))
 
 
 def is_mutating_action(action: str) -> bool:
@@ -370,8 +468,12 @@ def backup_path(src: Path) -> tuple[Path, bool]:
         raise SystemExit(2) from None
     try:
         with os.fdopen(fd, "wb") as f:
-            f.write(src.read_bytes())
+            with src.open("rb") as source:
+                source_mode = stat.S_IMODE(os.fstat(source.fileno()).st_mode) & 0o777
+                f.write(source.read())
             f.flush()
+            if hasattr(os, "fchmod"):
+                os.fchmod(f.fileno(), source_mode)
             os.fsync(f.fileno())
     except OSError as e:
         with contextlib.suppress(OSError):
