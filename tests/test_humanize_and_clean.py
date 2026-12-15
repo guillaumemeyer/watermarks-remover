@@ -28,7 +28,7 @@ def test_skill_frontmatter_matches_directory_and_agent_skills_limits():
 
 
 def test_skill_preserves_meaning_and_does_not_promise_detector_evasion():
-    content = _read()
+    content = " ".join(_read().split())
 
     assert "Preserve the source's claims, facts" in content
     assert "Do not promise detector evasion" in content
@@ -36,7 +36,7 @@ def test_skill_preserves_meaning_and_does_not_promise_detector_evasion():
 
 
 def test_metadata_removal_requires_consent_and_preserves_original_by_default():
-    content = _read()
+    content = " ".join(_read().split())
 
     assert "informed consent" in content
     assert "Preserve the original" in content
