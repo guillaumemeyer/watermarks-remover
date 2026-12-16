@@ -333,7 +333,9 @@ def test_safe_write_bytes_without_fchmod(tmp_path: Path, monkeypatch):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows-only os.replace semantics")
-def test_safe_write_bytes_replaces_existing_file_on_windows_with_fchmod(tmp_path: Path, monkeypatch):
+def test_safe_write_bytes_replaces_existing_file_on_windows_with_fchmod(
+    tmp_path: Path, monkeypatch
+):
     # Python 3.13+ ships os.fchmod on Windows; the POSIX path keeps the
     # destination open across os.replace, which Windows refuses (#490).
     monkeypatch.setattr(os, "fchmod", lambda fd, mode: None, raising=False)
