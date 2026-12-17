@@ -184,6 +184,21 @@ def test_clean_text_roundtrip(conn):
     assert body["report"]["stats"]["removed_count"] == 2
 
 
+def test_clean_text_layer_a_only_option(conn):
+    data = "Hello\u200bWorld\u00ad!".encode("utf-8")
+    status, body = _post(
+        conn,
+        "/clean",
+        {"file": _b64(data), "name": "note.txt", "options": {"layer_b": False}},
+    )
+    assert status == 200
+    assert body["kind"] == "text"
+    cleaned = base64.b64decode(body["cleaned"]).decode("utf-8")
+    assert cleaned == "HelloWorld!"
+    assert body["report"]["layer_b"] is None
+    assert "Layer A only" in body["report"]["note"]
+
+
 def test_clean_text_accepts_style_option(conn):
     # "style" is accepted + validated (string) on /clean for forward-compat, but
     # text cleaning stays deterministic Layer A — the service holds no rewrite
