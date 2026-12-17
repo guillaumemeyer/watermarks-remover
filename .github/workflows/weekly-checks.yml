@@ -36,6 +36,7 @@ jobs:
       - name: Plugin validate (claude CLI)
         run: |
           npm install --global --ignore-scripts @anthropic-ai/claude-code@2.1.352
+          node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs"
           make plugin-validate
 
   docker-core:

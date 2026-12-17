@@ -67,3 +67,4 @@ def test_workflow_pins_installer_inputs():
     line = npm_lines[0]
     assert "--ignore-scripts" in line
     assert re.search(r"@anthropic-ai/claude-code@\d+\.\d+\.\d+", line)
+    assert 'node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs"' in text
