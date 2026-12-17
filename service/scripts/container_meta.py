@@ -591,6 +591,60 @@ def _iter_tag_blocks(text, open_re, close_re):
         last_end = cm.end()
 
 
+def _xml_cdata_spans(text):
+    """Return the (start, end) spans of every complete CDATA section."""
+    spans = []
+    marker = b"<![CDATA[" if isinstance(text, (bytes, bytearray)) else "<![CDATA["
+    end_marker = b"]]>" if isinstance(text, (bytes, bytearray)) else "]]>"
+    pos = 0
+    while True:
+        start = text.find(marker, pos)
+        if start == -1:
+            return spans
+        end = text.find(end_marker, start + len(marker))
+        if end == -1:
+            spans.append((start, len(text)))
+            return spans
+        spans.append((start, end + len(end_marker)))
+        pos = end + len(end_marker)
+
+
+def _iter_xml_tag_blocks(text, open_re, close_re):
+    """Yield XML block spans while ignoring empty elements and CDATA text.
+
+    The markup-shaped :func:`_iter_tag_blocks` helper pairs the first closing
+    tag after any opening tag. That corrupts XML property parts with a
+    self-closing element or a literal closing-tag string inside CDATA: the
+    empty element would swallow the following siblings, and a CDATA `</name>`
+    would end the block early (#420).
+    """
+    self_closing = b"/>" if isinstance(text, (bytes, bytearray)) else "/>"
+    cdata_spans = _xml_cdata_spans(text)
+    closes = []
+    span_index = 0
+    for cm in close_re.finditer(text):
+        start = cm.start()
+        while span_index < len(cdata_spans) and cdata_spans[span_index][1] <= start:
+            span_index += 1
+        if span_index < len(cdata_spans) and cdata_spans[span_index][0] <= start:
+            continue
+        closes.append(cm)
+    ci = 0
+    last_end = 0
+    for om in open_re.finditer(text):
+        if om.start() < last_end:
+            continue
+        if om.group(0).rstrip().endswith(self_closing):
+            continue
+        while ci < len(closes) and closes[ci].start() < om.end():
+            ci += 1
+        if ci >= len(closes):
+            return
+        cm = closes[ci]
+        yield om.start(), om.end(), cm.start(), cm.end()
+        last_end = cm.end()
+
+
 def _drop_tag_blocks(text, open_re, close_re):
     """Remove every open...close block. Return (text, count). Linear time."""
     out = []
@@ -2241,6 +2295,19 @@ DOCX_SCRUB_FIELDS = (
     ("Manager", "Manager"),
 )
 
+# Core properties cleared only under ``strip_all_metadata``: the document's own
+# title, revision bookkeeping and free-text status are not provenance, so the
+# default clean keeps them. Schema-validated date fields (``dcterms:created``,
+# ``dcterms:modified``, ``cp:lastPrinted``) stay out of this list on purpose:
+# blanking a value Word types as a date leaves schema-invalid XML it rejects,
+# the same reason ``AppVersion`` is excluded (#283).
+DOCX_STRIP_ALL_FIELDS = (
+    ("dc:title", "dc:title"),
+    ("cp:revision", "cp:revision"),
+    ("cp:contentStatus", "cp:contentStatus"),
+    ("dc:language", "dc:language"),
+)
+
 
 def _zip_namelist(data: bytes) -> list[str]:
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
@@ -2869,7 +2936,12 @@ def _prune_opf_manifest(raw: bytes, opf_name: str, dropped: set[str]) -> tuple[b
 
 
 def _scrub_ooxml_zip(
-    data: bytes, fmt: str, *, also_layer_a_text: bool = True, normalize_spaces: bool = True
+    data: bytes,
+    fmt: str,
+    *,
+    also_layer_a_text: bool = True,
+    normalize_spaces: bool = True,
+    strip_all_metadata: bool = False,
 ) -> tuple[bytes, list[str]]:
     """Scrub provenance and Layer-A carriers from an OOXML zip container.
 
@@ -2877,7 +2949,9 @@ def _scrub_ooxml_zip(
     customXml, Content_Types overrides) are scrubbed or dropped, embedded media
     under ``word``/``xl``/``ppt`` are cleaned, and text runs are Layer-A scrubbed
     when requested. Binary docProps members (e.g. the thumbnail) are kept
-    byte-safe. Returns the rewritten bytes and a list of human-readable actions.
+    byte-safe. With ``strip_all_metadata`` the document's own core properties
+    (title, revision, status, language) are blanked too. Returns
+    the rewritten bytes and a list of human-readable actions.
     """
     actions: list[str] = []
     budget = [0]
@@ -2951,13 +3025,16 @@ def _scrub_ooxml_zip(
                     continue
                 text = raw.decode("utf-8", errors="replace")
                 new = text
-                for tag, label in DOCX_SCRUB_FIELDS:
+                scrub_fields = DOCX_SCRUB_FIELDS
+                if strip_all_metadata:
+                    scrub_fields = DOCX_SCRUB_FIELDS + DOCX_STRIP_ALL_FIELDS
+                for tag, label in scrub_fields:
                     open_re = re.compile(rf"<{tag}\b[^>]*>", re.I)
                     close_re = re.compile(rf"</{tag}>", re.I)
                     out = []
                     last = 0
                     n = 0
-                    for os_, oe, cs_, ce in _iter_tag_blocks(new, open_re, close_re):
+                    for os_, oe, cs_, ce in _iter_xml_tag_blocks(new, open_re, close_re):
                         out.append(new[last:os_])
                         out.append(new[os_:oe] + new[cs_:ce])
                         last = ce
@@ -3046,35 +3123,50 @@ def _scrub_ooxml_zip(
 
 
 def clean_docx(
-    data: bytes, *, also_layer_a_text: bool = True, normalize_spaces: bool = True
+    data: bytes,
+    *,
+    also_layer_a_text: bool = True,
+    normalize_spaces: bool = True,
+    strip_all_metadata: bool = False,
 ) -> tuple[bytes, list[str]]:
     return _scrub_ooxml_zip(
         data,
         "docx",
         also_layer_a_text=also_layer_a_text,
         normalize_spaces=normalize_spaces,
+        strip_all_metadata=strip_all_metadata,
     )
 
 
 def clean_xlsx(
-    data: bytes, *, also_layer_a_text: bool = True, normalize_spaces: bool = True
+    data: bytes,
+    *,
+    also_layer_a_text: bool = True,
+    normalize_spaces: bool = True,
+    strip_all_metadata: bool = False,
 ) -> tuple[bytes, list[str]]:
     return _scrub_ooxml_zip(
         data,
         "xlsx",
         also_layer_a_text=also_layer_a_text,
         normalize_spaces=normalize_spaces,
+        strip_all_metadata=strip_all_metadata,
     )
 
 
 def clean_pptx(
-    data: bytes, *, also_layer_a_text: bool = True, normalize_spaces: bool = True
+    data: bytes,
+    *,
+    also_layer_a_text: bool = True,
+    normalize_spaces: bool = True,
+    strip_all_metadata: bool = False,
 ) -> tuple[bytes, list[str]]:
     return _scrub_ooxml_zip(
         data,
         "pptx",
         also_layer_a_text=also_layer_a_text,
         normalize_spaces=normalize_spaces,
+        strip_all_metadata=strip_all_metadata,
     )
 
 
@@ -4832,6 +4924,7 @@ def clean_container(
     deep_images: str = "auto",
     normalize_spaces: bool = True,
     clean_attachments: str = DEFAULT_CLEAN_ATTACHMENTS,
+    strip_all_metadata: bool = False,
     _depth: int = 0,
 ) -> dict[str, Any]:
     """Clean container metadata; optionally Layer-A scrub text bodies for md/html.
@@ -4840,6 +4933,11 @@ def clean_container(
     matters for ``--in-place`` flows where *path* is a ``.bak`` copy whose
     suffix would otherwise make markdown/HTML (which have no magic bytes)
     classify as ``unknown``.
+
+    ``strip_all_metadata`` clears the document's own core properties in OOXML
+    packages (title, revision, status, language) in addition to
+    the provenance fields that are always removed. It is off by default so a
+    normal clean keeps a document's title.
     """
     from text_unicode import clean_text  # local import to avoid cycles
 
@@ -4869,17 +4967,26 @@ def clean_container(
         meta.update(meta_extra)
     elif fmt == "docx":
         cleaned, actions = clean_docx(
-            data, also_layer_a_text=also_layer_a_text, normalize_spaces=normalize_spaces
+            data,
+            also_layer_a_text=also_layer_a_text,
+            normalize_spaces=normalize_spaces,
+            strip_all_metadata=strip_all_metadata,
         )
         safe_write_bytes(dest, cleaned)
     elif fmt == "xlsx":
         cleaned, actions = clean_xlsx(
-            data, also_layer_a_text=also_layer_a_text, normalize_spaces=normalize_spaces
+            data,
+            also_layer_a_text=also_layer_a_text,
+            normalize_spaces=normalize_spaces,
+            strip_all_metadata=strip_all_metadata,
         )
         safe_write_bytes(dest, cleaned)
     elif fmt == "pptx":
         cleaned, actions = clean_pptx(
-            data, also_layer_a_text=also_layer_a_text, normalize_spaces=normalize_spaces
+            data,
+            also_layer_a_text=also_layer_a_text,
+            normalize_spaces=normalize_spaces,
+            strip_all_metadata=strip_all_metadata,
         )
         safe_write_bytes(dest, cleaned)
     elif fmt == "odt":
