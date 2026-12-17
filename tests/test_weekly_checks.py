@@ -57,3 +57,13 @@ def test_workflow_never_builds_local_only_images():
     text = _text()
     assert "docker-ctrlregen-build" not in text
     assert "docker-synthid-build" not in text
+
+
+def test_workflow_pins_installer_inputs():
+    text = _text()
+    assert "pip install" not in text
+    npm_lines = [line for line in text.splitlines() if "npm install" in line]
+    assert len(npm_lines) == 1
+    line = npm_lines[0]
+    assert "--ignore-scripts" in line
+    assert re.search(r"@anthropic-ai/claude-code@\d+\.\d+\.\d+", line)

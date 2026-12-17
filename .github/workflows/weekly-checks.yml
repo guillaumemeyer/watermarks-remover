@@ -29,15 +29,13 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
-      - name: Install test deps
-        run: python -m pip install -r requirements-dev.txt
       - name: Smoke fixtures
         run: make smoke
       - name: Optional backend smokes (skip when unconfigured)
         run: make smoke-synthid smoke-ctrlregen smoke-markllm smoke-markdiffusion
       - name: Plugin validate (claude CLI)
         run: |
-          npm install --global @anthropic-ai/claude-code
+          npm install --global --ignore-scripts @anthropic-ai/claude-code@2.1.352
           make plugin-validate
 
   docker-core:
