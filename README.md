@@ -51,8 +51,10 @@ python3 install_skill.py --skill remove-ai-marks --target claude-code
 | Cowork, claude.ai, cloud sessions, routines | `--target cowork` | `dist/<skill>.zip` to upload under **Customize → Skills** |
 | Cursor | `--target cursor` (default) | `~/.cursor/skills/<skill>` |
 
-Shipped skills: `remove-ai-marks` (full, service-backed) and
-`clean-user-facing-text` (text only, self-contained). `--list` prints them.
+Shipped skills: `remove-ai-marks` (service-backed file hygiene),
+`clean-user-facing-text` (self-contained prose and Unicode cleanup), and
+`humanize-and-clean` (voice-preserving editorial and provenance-hygiene workflow).
+`--list` prints them.
 Existing installations are preserved unless you pass `--force`; replacement is
 staged first and the previous install is kept as a uniquely named backup.
 `--link` symlinks this checkout instead of copying, so edits are picked up
@@ -75,6 +77,7 @@ project:
 ```bash
 python3 install_skill.py --skill remove-ai-marks --target codex
 python3 install_skill.py --skill clean-user-facing-text --target codex
+python3 install_skill.py --skill humanize-and-clean --target codex
 python3 install_skill.py --skill remove-ai-marks --target codex-project --project-dir /path/to/project
 ```
 
@@ -235,6 +238,7 @@ ships its own scripts:
 
 ```bash
 python3 install_skill.py --skill clean-user-facing-text --target cowork
+python3 install_skill.py --skill humanize-and-clean --target cowork
 ```
 
 ### Grok
@@ -259,6 +263,7 @@ its own vendored Layer A scripts instead of calling the service.
 ```bash
 python3 install_skill.py --skill clean-user-facing-text --target claude-code
 python3 install_skill.py --skill clean-user-facing-text --target cursor
+python3 install_skill.py --skill humanize-and-clean --target cursor
 ```
 
 Skill invocation is model-selected. Projects that explicitly adopt this

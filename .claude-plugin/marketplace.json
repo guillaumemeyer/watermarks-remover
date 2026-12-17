@@ -4,13 +4,13 @@
     "name": "watermarks-remover contributors",
     "url": "https://github.com/guillaumemeyer/watermarks-remover"
   },
-  "description": "Anti-detection hygiene skills: invisible Unicode, statistical text watermarks, and C2PA/EXIF/XMP provenance metadata.",
+  "description": "Text refinement and provenance-hygiene skills for authorized content.",
   "plugins": [
     {
       "name": "watermarks-remover",
       "source": "./",
       "displayName": "Watermarks Remover",
-      "description": "Remove multi-vendor AI provenance marks from text, images, documents, and media. Bundles the remove-ai-marks and clean-user-facing-text skills.",
+      "description": "Inspect and clean Unicode and file metadata, refine authorized prose while preserving meaning and voice, and explain provenance limitations. Bundles remove-ai-marks, clean-user-facing-text, and humanize-and-clean.",
       "version": "0.7.0",
       "author": {
         "name": "watermarks-remover contributors",
