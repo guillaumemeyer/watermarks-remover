@@ -295,6 +295,12 @@ def _default_file_mode() -> int:
     return 0o666 & ~mask
 
 
+def _posix_modes() -> bool:
+    """Python 3.13+ has os.fchmod on Windows too, but Windows cannot os.replace
+    an open temp file, so the POSIX mode path is gated on the platform."""
+    return hasattr(os, "fchmod") and os.name != "nt"
+
+
 def safe_write_bytes(path: str | Path, data: bytes) -> None:
     """Atomically write bytes to *path* without following symlinks.
 
@@ -316,11 +322,12 @@ def safe_write_bytes(path: str | Path, data: bytes) -> None:
         if stat.S_ISLNK(existing_stat.st_mode):
             raise OSError(f"refusing to write through symlink: {dest}")
         existing_mode = stat.S_IMODE(existing_stat.st_mode) & 0o777
+    posix_modes = _posix_modes()
     fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=str(parent))
     source_fd = None
     try:
         with os.fdopen(fd, "wb") as f:
-            if existing_stat is not None and hasattr(os, "fchmod"):
+            if existing_stat is not None and posix_modes:
                 # Keep a metadata-only handle to the original inode so a chmod
                 # racing with os.replace can still be observed after replacement.
                 source_flags = getattr(os, "O_PATH", getattr(os, "O_EVTONLY", os.O_RDONLY))
@@ -336,8 +343,9 @@ def safe_write_bytes(path: str | Path, data: bytes) -> None:
             # umask-default mode for a new file. Apply the mode after writing.
             f.write(data)
             f.flush()
-            # Windows has no fchmod or POSIX mode bits to restore.
-            if hasattr(os, "fchmod"):
+            # Windows has no POSIX mode bits to restore and cannot replace
+            # an open temp file, so it closes first and replaces after.
+            if posix_modes:
                 mode = existing_mode if existing_mode is not None else _default_file_mode()
                 os.fchmod(f.fileno(), mode)
                 os.fsync(f.fileno())
@@ -377,7 +385,7 @@ def safe_write_bytes(path: str | Path, data: bytes) -> None:
                         os.fsync(f.fileno())
             else:
                 os.fsync(f.fileno())
-        if not hasattr(os, "fchmod"):
+        if not posix_modes:
             os.replace(tmp_name, dest)
     except BaseException:
         with contextlib.suppress(OSError):
