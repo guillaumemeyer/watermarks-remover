@@ -50,10 +50,12 @@ def test_skill_describes_sibling_skills_without_claiming_automatic_invocation():
     assert "clean-user-facing-text" in content
     assert "remove-ai-marks" in content
 
+
 def test_editorial_file_edits_preflight_effective_post_tool_use_hook():
     content = " ".join(_read().split())
 
-    assert "inspect the effective hooks with the /hooks menu" in content
+    assert "inspect active hooks with the /hooks menu" in content
+    assert "inspect the watermarks-remover plugin options through `/plugin` management" in content
     assert "effective mode is `clean`" in content
     assert "do not write to that path" in content
     assert "switch the plugin `hook_mode` to `check`" in content
