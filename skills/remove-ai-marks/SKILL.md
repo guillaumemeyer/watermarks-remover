@@ -39,6 +39,39 @@ WM="${WATERMARKS_SERVICE_URL:-http://127.0.0.1:8765}"
 The service is started either by the operator (`docker compose up -d`, or a
 published GHCR image) or locally (`make serve`).
 
+### File-transfer consent for remote services
+
+The `/inspect`, `/detect`, and `/clean` endpoints receive the **complete file
+bytes** and the supplied filename. Inspection is not metadata-only from a
+network perspective. Before sending a file, establish the effective
+`WATERMARKS_SERVICE_URL` destination and apply this rule:
+
+- Treat only an explicitly verified loopback host (`localhost`, `127.0.0.1`,
+  or `[::1]`) as local. Any other host, an unresolved URL, or uncertainty
+  about the effective destination must be treated as remote or unverified.
+- For a remote or unverified destination, stop before transmitting file bytes.
+  Tell the user the destination host and that the full file contents and
+  filename will be sent for processing. Obtain explicit authorization for
+  that transfer to that destination. Authorization to inspect metadata or
+  remove metadata is not, by itself, authorization to upload the file.
+- If the user declines or the recipient cannot be established, do not call
+  `/inspect`, `/detect`, or `/clean` with the file. Explain that this
+  service-backed operation cannot proceed. Do not silently switch to another
+  remote endpoint.
+- Use HTTPS for remote destinations. HTTPS protects data in transit; it does
+  not establish that the recipient is authorized to receive the file. Do not
+  follow redirects when sending credentials or file contents.
+- For a verified loopback destination, tell the user that the complete file
+  will be sent to the local service. Do not claim that loopback guarantees
+  there is no local proxying, logging, or onward transfer unless that has
+  separately been verified.
+- Health and capabilities checks may be used for service preflight because
+  they do not contain the user's file. They do not authorize a subsequent
+  file upload.
+
+Do not infer transfer consent from a previous unrelated task. The authorization
+must cover the file and destination in the current task.
+
 ### Mandatory Preflight Check
 
 **Always run this preflight before any inspect, detect, or clean command:**
