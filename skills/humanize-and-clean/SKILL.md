@@ -79,6 +79,26 @@ Do not imply that one operation performs the others.
    all provenance data unless the relevant format structures and outputs were
    actually checked.
 
+## Claude Code file-write hook preflight
+
+Before editing an existing file through Claude Code file-writing tools, inspect the effective hooks with the `/hooks` menu. Check whether a `watermarks-remover` `PostToolUse` hook matches the target path and whether its effective mode is `clean`.
+
+- If no matching cleanup hook is active, or the matching hook is in `check` mode, proceed with the requested editorial edit.
+- If the matching hook is in `clean` mode and the target path is not excluded, do not write to that path. The hook runs after the write and can replace the file in place without access to the task-specific consent decision.
+- Before proceeding, ask the user to switch the plugin `hook_mode` to `check` or configure `hook_exclude` to exclude the target path. Do not change their hook settings without permission.
+- If the effective hook configuration or path exclusion cannot be established, do not edit the original file in place. Return the proposed edits separately and explain the unresolved hook risk.
+- Do not treat the hook's post-write notification as consent or as prevention; by then the file may already have been replaced.
+
+## Metadata operations must stay within the consented scope
+
+The requested metadata scope is a hard boundary. Do not infer consent for broad cleanup from consent to remove one metadata family.
+
+- The current `remove-ai-marks` JPEG cleaning workflow does not provide a verified EXIF-only mode that guarantees preservation of unrelated JPEG metadata.
+- Its default broad JPEG cleanup can remove non-APP0 application segments and JPEG comments. The `keep_non_ai_metadata` option is not an EXIF-only guarantee; it can still remove provenance-related segments.
+- Therefore, for an EXIF-only JPEG request, do not call the `remove-ai-marks` `/clean` operation and do not present its output as EXIF-only. Explain the limitation and leave the file unchanged.
+- If a broader JPEG cleanup is acceptable, enumerate the broader classes of metadata that may be removed and obtain the user's explicit consent to that broader scope before cleaning.
+- Verify preservation as well as removal: checking that EXIF is gone or that the image opens does not prove that unrelated metadata survived.
+
 ## Statistical watermarking and authorship claims
 
 Ordinary editing can change token sequences and may affect some statistical
