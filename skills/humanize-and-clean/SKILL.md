@@ -81,7 +81,7 @@ Do not imply that one operation performs the others.
 
 ## Claude Code file-write hook preflight
 
-Before editing an existing file through Claude Code file-writing tools, inspect the effective hooks with the `/hooks` menu. Check whether a `watermarks-remover` `PostToolUse` hook matches the target path and whether its effective mode is `clean`.
+Before editing an existing file through Claude Code file-writing tools, inspect active hooks with the `/hooks` menu and inspect the watermarks-remover plugin options through `/plugin` management. Establish whether a `watermarks-remover` `PostToolUse` hook matches the target path, its effective `hook_mode`, and whether `hook_exclude` excludes the target path. Do not infer the effective mode from the manifest default if the user may have changed the setting.
 
 - If no matching cleanup hook is active, or the matching hook is in `check` mode, proceed with the requested editorial edit.
 - If the matching hook is in `clean` mode and the target path is not excluded, do not write to that path. The hook runs after the write and can replace the file in place without access to the task-specific consent decision.
