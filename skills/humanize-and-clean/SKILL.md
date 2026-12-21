@@ -69,6 +69,16 @@ Do not imply that one operation performs the others.
    Inspect first by default. Preserve the original and write a separate cleaned
    copy unless the user explicitly requests in-place modification.
 
+## Remote service data-transfer consent
+
+The `remove-ai-marks` service API sends the complete file bytes and filename to the configured `WATERMARKS_SERVICE_URL` for both `/inspect` and `/clean`. A request to inspect metadata, or permission to clean a file, does not by itself authorize transferring its contents to a remote recipient.
+
+- Before any `/inspect`, `/detect`, or `/clean` request, establish whether `WATERMARKS_SERVICE_URL` resolves to loopback (`localhost`, `127.0.0.1`, or `[::1]`) or to a remote host.
+- For a remote host, disclose the destination and that the complete file contents and filename will be transmitted. Obtain the user's explicit authorization for that transfer before sending any bytes. HTTPS protects transport but does not replace authorization of the recipient.
+- If the recipient or transfer authorization is unknown or declined, do not send the file. Offer a genuinely local inspection route only when one is available and verified; otherwise explain that the requested service-backed inspection cannot proceed.
+- Do not treat service health checks, API-key authentication, or consent to metadata removal as authorization to disclose the original file to a remote service.
+- For loopback services, state that the file is sent to the local service on the user's machine. Do not claim that loopback guarantees the absence of other local logging, proxies, or forwarding unless those are verified.
+
 7. **Verify the result.** Re-open or re-inspect the output. Confirm that the
    content remains readable and that intended content, structure, and required
    information remain intact. Report any metadata or format elements that
@@ -81,12 +91,12 @@ Do not imply that one operation performs the others.
 
 ## Claude Code file-write hook preflight
 
-Before editing an existing file through Claude Code file-writing tools, inspect active hooks with the `/hooks` menu and inspect the watermarks-remover plugin options through `/plugin` management. Establish whether a `watermarks-remover` `PostToolUse` hook matches the target path, its effective `hook_mode`, and whether `hook_exclude` excludes the target path. Do not infer the effective mode from the manifest default if the user may have changed the setting.
+Before writing or editing any file through Claude Code file-writing tools, inspect active hooks with the `/hooks` menu and inspect the watermarks-remover plugin options through `/plugin` management. Establish whether a `watermarks-remover` `PostToolUse` hook matches the exact path that will be written, its effective `hook_mode`, and whether `hook_exclude` excludes that path. This applies equally to an existing source file and to a newly created cleaned output or derivative; checking the source path does not check the output path. Do not infer the effective mode from the manifest default if the user may have changed the setting.
 
-- If no matching cleanup hook is active, or the matching hook is in `check` mode, proceed with the requested editorial edit.
-- If the matching hook is in `clean` mode and the target path is not excluded, do not write to that path. The hook runs after the write and can replace the file in place without access to the task-specific consent decision.
+- If no matching cleanup hook is active, or the matching hook is in `check` mode, proceed with the requested write or edit.
+- If the matching hook is in `clean` mode and the target path is not excluded, do not write to that path. The hook runs after the write and can replace the file in place without access to the task-specific consent decision or approved metadata scope.
 - Before proceeding, ask the user to switch the plugin `hook_mode` to `check` or configure `hook_exclude` to exclude the target path. Do not change their hook settings without permission.
-- If the effective hook configuration or path exclusion cannot be established, do not edit the original file in place. Return the proposed edits separately and explain the unresolved hook risk.
+- If the effective hook configuration or path exclusion cannot be established, do not write or edit that path. Return proposed edits or cleaned bytes separately without saving them through a matching write hook, and explain the unresolved hook risk.
 - Do not treat the hook's post-write notification as consent or as prevention; by then the file may already have been replaced.
 
 ## Metadata operations must stay within the consented scope
