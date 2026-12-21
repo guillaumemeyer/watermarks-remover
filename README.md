@@ -51,7 +51,7 @@ python3 install_skill.py --skill remove-ai-marks --target claude-code
 | Cowork, claude.ai, cloud sessions, routines | `--target cowork` | `dist/<skill>.zip` to upload under **Customize → Skills** |
 | Cursor | `--target cursor` (default) | `~/.cursor/skills/<skill>` |
 
-Shipped skills: `remove-ai-marks` (service-backed file hygiene),
+Shipped skills: `remove-ai-marks` (service-backed file inspection and metadata-cleaning client),
 `clean-user-facing-text` (self-contained prose and Unicode cleanup), and
 `humanize-and-clean` (voice-preserving editorial and provenance-hygiene workflow).
 `--list` prints them.
