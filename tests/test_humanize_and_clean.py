@@ -73,3 +73,19 @@ def test_exif_only_jpeg_request_cannot_use_broader_cleaner():
         assert "unrelated JPEG metadata" in text or "unrelated JPEG application segments" in text
     assert "explicit consent" in content
     assert "keep_non_ai_metadata" in content
+
+def test_remote_service_transfer_requires_separate_authorization():
+    content = " ".join(_read().split())
+
+    assert "complete file bytes and filename" in content
+    assert "explicit authorization for that transfer" in content
+    assert "HTTPS protects transport but does not replace authorization" in content
+    assert "health checks, API-key authentication" in content
+
+
+def test_hook_preflight_covers_new_output_paths_before_writing():
+    content = " ".join(_read().split())
+
+    assert "newly created cleaned output or derivative" in content
+    assert "checking the source path does not check the output path" in content
+    assert "do not write to that path" in content
