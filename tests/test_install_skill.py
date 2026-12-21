@@ -273,6 +273,22 @@ def test_cowork_bundle_has_one_top_level_directory_named_after_the_skill(tmp_pat
     assert not [name for name in names if "__pycache__" in name or name.endswith(".pyc")]
 
 
+def test_humanize_and_clean_cowork_bundle_includes_all_reference_docs(tmp_path):
+    bundle = tmp_path / "humanize-and-clean.zip"
+
+    _run(tmp_path, "--skill", "humanize-and-clean", "--target", "cowork", "-o", str(bundle))
+
+    expected = {
+        "humanize-and-clean/SKILL.md",
+        "humanize-and-clean/references/humanisation-principles.md",
+        "humanize-and-clean/references/provenance-limitations.md",
+        "humanize-and-clean/references/workflow-examples.md",
+    }
+
+    with zipfile.ZipFile(bundle) as archive:
+        assert expected <= set(archive.namelist())
+
+
 def test_cowork_bundle_default_path_is_dist(tmp_path):
     default_bundle = ROOT / "dist" / "remove-ai-marks.zip"
     existed = default_bundle.exists()
