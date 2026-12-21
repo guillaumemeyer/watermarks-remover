@@ -37,8 +37,9 @@ User asks: "Remove the EXIF metadata from my photo."
 
 - Confirm the user is authorised to modify the photo.
 - Explain that EXIF may contain timestamps, device details, and location data.
-- Keep the original and create a separate cleaned copy by default.
-- Re-inspect the output and state which fields were verified as removed.
+- For JPEG files, do not use the current `remove-ai-marks` cleaner for an EXIF-only request: it cannot guarantee preservation of unrelated JPEG application segments and comments.
+- Leave the JPEG unchanged unless the user explicitly approves the broader cleanup scope after its effects are explained.
+- If the user approves broader cleanup, keep the original, create a separate output, and verify both the requested removal and any preservation requirements.
 
 ## 5. Combined prose and document cleanup
 
