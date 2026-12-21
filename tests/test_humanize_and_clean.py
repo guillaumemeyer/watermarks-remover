@@ -54,7 +54,7 @@ def test_skill_describes_sibling_skills_without_claiming_automatic_invocation():
 def test_editorial_file_edits_preflight_effective_post_tool_use_hook():
     content = " ".join(_read().split())
 
-    assert "inspect active hooks with the /hooks menu" in content
+    assert "inspect active hooks with the `/hooks` menu" in content
     assert "inspect the watermarks-remover plugin options through `/plugin` management" in content
     assert "matching hook is in `clean` mode" in content
     assert "do not write to that path" in content
