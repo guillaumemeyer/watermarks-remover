@@ -26,6 +26,12 @@ Do not remove signatures, audit records, or legally required information
 without establishing that the user is authorised and that removal is
 appropriate.
 
+## JPEG scope limitations
+
+The current `remove-ai-marks` JPEG cleaner does not expose a verified EXIF-only operation that guarantees preservation of all unrelated JPEG metadata. Its default broad cleanup may remove non-APP0 application segments and JPEG comments. The `keep_non_ai_metadata` option is not an EXIF-only guarantee and may still remove provenance-related segments.
+
+For an EXIF-only request, do not use that cleaner. Leave the file unchanged and explain the limitation. A broader cleanup requires separate, explicit consent after explaining the additional metadata classes that may be removed. Image readability and successful EXIF removal do not prove preservation of unrelated metadata.
+
 ## Verification language
 
 Use precise statements such as:
