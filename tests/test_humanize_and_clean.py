@@ -49,3 +49,25 @@ def test_skill_describes_sibling_skills_without_claiming_automatic_invocation():
     assert "does not programmatically invoke" in content
     assert "clean-user-facing-text" in content
     assert "remove-ai-marks" in content
+
+def test_editorial_file_edits_preflight_effective_post_tool_use_hook():
+    content = " ".join(_read().split())
+
+    assert "inspect the effective hooks with the /hooks menu" in content
+    assert "effective mode is `clean`" in content
+    assert "do not write to that path" in content
+    assert "switch the plugin `hook_mode` to `check`" in content
+    assert "post-write notification as consent" in content
+
+
+def test_exif_only_jpeg_request_cannot_use_broader_cleaner():
+    content = " ".join(_read().split())
+    limitations = " ".join(_read("references/provenance-limitations.md").split())
+    examples = " ".join(_read("references/workflow-examples.md").split())
+
+    for text in (content, limitations, examples):
+        assert "EXIF-only" in text
+        assert "do not use" in text.lower() or "do not call" in text.lower()
+        assert "unrelated JPEG metadata" in text or "unrelated JPEG application segments" in text
+    assert "explicit consent" in content
+    assert "keep_non_ai_metadata" in content
