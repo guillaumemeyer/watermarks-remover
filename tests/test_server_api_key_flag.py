@@ -40,7 +40,14 @@ def test_servers_reject_api_key_argv_and_read_env(
     )
     assert import_check.returncode == 0, import_check.stderr
 
-    for cli_args in (["--api-key", "argv-secret"], ["--api-key=argv-secret"]):
+    for cli_args in (
+        ["--api-key", "argv-secret"],
+        ["--api-key=argv-secret"],
+        ["--api-k", "argv-secret"],
+        ["--api-k=argv-secret"],
+        ["--a", "argv-secret"],
+        ["--a=argv-secret"],
+    ):
         cli_check = subprocess.run(
             [sys.executable, str(SCRIPTS_DIR / script_name), *cli_args],
             env=env,

@@ -1684,13 +1684,17 @@ def main() -> int:
         "step is 'tactic@intensity' (e.g. 'paraphrase@0.8,mlm@0.2').",
     )
     p.add_argument("-V", "--version", action="store_true", help="print version and exit")
-    if any(arg == "--api-key" or arg.startswith("--api-key=") for arg in sys.argv[1:]):
-        print(
-            "error: --api-key has been removed to avoid exposing bearer keys; "
-            "set WATERMARKS_SERVER_API_KEY instead",
-            file=sys.stderr,
-        )
-        return 2
+    for arg in sys.argv[1:]:
+        if arg == "--":
+            break
+        opt = arg.split("=", 1)[0]
+        if len(opt) >= 3 and "--api-key".startswith(opt):
+            print(
+                "error: --api-key has been removed to avoid exposing bearer keys; "
+                "set WATERMARKS_SERVER_API_KEY instead",
+                file=sys.stderr,
+            )
+            return 2
     args = p.parse_args()
 
     if args.version:
