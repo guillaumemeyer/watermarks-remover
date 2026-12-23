@@ -30,7 +30,7 @@ def test_servers_reject_api_key_argv_and_read_env(
         [
             sys.executable,
             "-c",
-            f"import {module_name}; assert {module_name}.API_KEY == 'env-secret-token'",
+            f"import sys, {module_name}; sys.exit(0 if {module_name}.API_KEY == 'env-secret-token' else 1)",
         ],
         cwd=SCRIPTS_DIR,
         env=env,
@@ -45,6 +45,7 @@ def test_servers_reject_api_key_argv_and_read_env(
         env=env,
         capture_output=True,
         text=True,
+        timeout=30,
         check=False,
     )
     assert cli_check.returncode == 2
