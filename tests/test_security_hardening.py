@@ -189,7 +189,9 @@ def test_safe_write_bytes_creates_parent_dirs(tmp_path: Path):
     assert dest.read_bytes() == b"\x00\x01"
 
 
-def test_safe_write_bytes_closes_temp_before_replace_without_posix_modes(tmp_path: Path, monkeypatch):
+def test_safe_write_bytes_closes_temp_before_replace_without_posix_modes(
+    tmp_path: Path, monkeypatch
+):
     # Windows cannot os.replace an open temp file, and Python 3.13+ has os.fchmod
     # there too, so a fchmod-only check sent Windows down the POSIX path.
     import types
@@ -243,7 +245,9 @@ def test_safe_write_bytes_closes_temp_before_replace_without_posix_modes(tmp_pat
     assert not list(tmp_path.glob("*.tmp"))
 
 
-@pytest.mark.skipif(not (hasattr(os, "fchmod") and os.name != "nt"), reason="requires POSIX file mode support")
+@pytest.mark.skipif(
+    not (hasattr(os, "fchmod") and os.name != "nt"), reason="requires POSIX file mode support"
+)
 def test_safe_write_bytes_preserves_existing_file_mode(tmp_path: Path):
     dest = tmp_path / "script.sh"
     dest.write_bytes(b"before")
@@ -255,7 +259,9 @@ def test_safe_write_bytes_preserves_existing_file_mode(tmp_path: Path):
     assert stat.S_IMODE(dest.stat().st_mode) == 0o755
 
 
-@pytest.mark.skipif(not (hasattr(os, "fchmod") and os.name != "nt"), reason="requires POSIX file mode support")
+@pytest.mark.skipif(
+    not (hasattr(os, "fchmod") and os.name != "nt"), reason="requires POSIX file mode support"
+)
 def test_safe_write_bytes_and_backup_path_clear_special_mode_bits(tmp_path: Path, monkeypatch):
     dest = tmp_path / "tool.sh"
     dest.write_bytes(b"before")
@@ -301,7 +307,9 @@ def test_safe_write_bytes_and_backup_path_clear_special_mode_bits(tmp_path: Path
     assert stat.S_IMODE(bak.stat().st_mode) == 0o755
 
 
-@pytest.mark.skipif(not (hasattr(os, "fchmod") and os.name != "nt"), reason="requires POSIX file mode support")
+@pytest.mark.skipif(
+    not (hasattr(os, "fchmod") and os.name != "nt"), reason="requires POSIX file mode support"
+)
 def test_safe_write_bytes_preserves_concurrent_permission_restriction(tmp_path: Path, monkeypatch):
     dest = tmp_path / "script.sh"
     dest.write_bytes(b"before")
@@ -324,7 +332,9 @@ def test_safe_write_bytes_preserves_concurrent_permission_restriction(tmp_path: 
     assert stat.S_IMODE(dest.stat().st_mode) == 0o640
 
 
-@pytest.mark.skipif(not (hasattr(os, "fchmod") and os.name != "nt"), reason="requires POSIX file mode support")
+@pytest.mark.skipif(
+    not (hasattr(os, "fchmod") and os.name != "nt"), reason="requires POSIX file mode support"
+)
 def test_safe_write_bytes_preserves_permission_restriction_at_replace(tmp_path: Path, monkeypatch):
     dest = tmp_path / "script.sh"
     dest.write_bytes(b"before")
@@ -342,7 +352,9 @@ def test_safe_write_bytes_preserves_permission_restriction_at_replace(tmp_path: 
     assert stat.S_IMODE(dest.stat().st_mode) == 0o640
 
 
-@pytest.mark.skipif(not (hasattr(os, "fchmod") and os.name != "nt"), reason="requires POSIX file mode support")
+@pytest.mark.skipif(
+    not (hasattr(os, "fchmod") and os.name != "nt"), reason="requires POSIX file mode support"
+)
 def test_safe_write_bytes_closes_temp_descriptor_when_source_open_fails(
     tmp_path: Path, monkeypatch
 ):
@@ -393,7 +405,9 @@ def test_backup_path_creates_bak_copy(tmp_path: Path):
     assert src.read_text() == "body"
 
 
-@pytest.mark.skipif(not (hasattr(os, "fchmod") and os.name != "nt"), reason="requires POSIX file mode support")
+@pytest.mark.skipif(
+    not (hasattr(os, "fchmod") and os.name != "nt"), reason="requires POSIX file mode support"
+)
 def test_backup_path_preserves_source_mode(tmp_path: Path):
     src = tmp_path / "script.sh"
     src.write_text("#!/bin/sh\necho hi\n")
