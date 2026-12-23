@@ -305,6 +305,13 @@ def main() -> int:
     )
     # NOTE: no --api-key flag on purpose — keys on argv are visible in `ps`
     # and shell history. Set WATERMARKS_SYNTHID_TEXT_API_KEY instead.
+    if any(arg == "--api-key" or arg.startswith("--api-key=") for arg in sys.argv[1:]):
+        print(
+            "error: --api-key has been removed to avoid exposing bearer keys; "
+            "set WATERMARKS_SYNTHID_TEXT_API_KEY instead",
+            file=sys.stderr,
+        )
+        return 2
     args = p.parse_args()
 
     if args.host not in ("127.0.0.1", "localhost", "::1"):

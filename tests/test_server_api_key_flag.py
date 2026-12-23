@@ -40,13 +40,16 @@ def test_servers_reject_api_key_argv_and_read_env(
     )
     assert import_check.returncode == 0, import_check.stderr
 
-    cli_check = subprocess.run(
-        [sys.executable, str(SCRIPTS_DIR / script_name), "--api-key", "argv-secret"],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert cli_check.returncode == 2
-    assert "unrecognized arguments: --api-key" in cli_check.stderr
+    for cli_args in (["--api-key", "argv-secret"], ["--api-key=argv-secret"]):
+        cli_check = subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / script_name), *cli_args],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        assert cli_check.returncode == 2
+        assert "--api-key has been removed" in cli_check.stderr
+        assert env_var in cli_check.stderr
+        assert "argv-secret" not in cli_check.stderr
