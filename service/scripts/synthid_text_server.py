@@ -294,7 +294,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> int:
-    global API_KEY  # noqa: PLW0603 — CLI overrides env
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
         "--host", default=os.environ.get("WATERMARKS_SYNTHID_TEXT_SERVER_HOST", "127.0.0.1")
@@ -304,7 +303,8 @@ def main() -> int:
         type=int,
         default=int(os.environ.get("WATERMARKS_SYNTHID_TEXT_SERVER_PORT", "8767")),
     )
-    p.add_argument("--api-key", default=API_KEY, help="require this bearer token (default: none)")
+    # NOTE: no --api-key flag on purpose — keys on argv are visible in `ps`
+    # and shell history. Set WATERMARKS_SYNTHID_TEXT_API_KEY instead.
     args = p.parse_args()
 
     if args.host not in ("127.0.0.1", "localhost", "::1"):
@@ -312,7 +312,6 @@ def main() -> int:
             f"warning: binding {args.host} — intended for a trusted network only",
             file=sys.stderr,
         )
-    API_KEY = args.api_key
     print(
         f"synthid text sidecar {VERSION} on http://{args.host}:{args.port}",
         file=sys.stderr,
