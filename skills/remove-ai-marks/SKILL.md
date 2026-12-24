@@ -116,6 +116,8 @@ OpenAPI tooling (client generators, Swagger UI, editors) instead of hand-rolling
 clients.
 
 `options` accepted by `/clean`: `nfkc`, `aggressive_homoglyphs` (text),
+`layer_b` (text: `false` runs Layer A only, skips the rewrite and reports
+`layer_b: null` with a note; cannot be combined with `strategy`),
 `keep_non_ai_metadata`, `strip_all_metadata`, `remove_pixel` (`ctrlregen` |
 `diffusion`) (images and video), `also_layer_a_text` (containers), `deep_images`
 (`auto` | `always` | `lossless` | `never`, PDF: how hard to chase metadata
@@ -241,12 +243,17 @@ curl -s -X POST "${AUTH_HEADER[@]}" "$WM/clean" -H 'Content-Type: application/js
 
 After Layer A, **always propose** a statistical-mark reduction pass for natural-language content. Do not skip this step silently. (If the service was unreachable for Layer A, remember that Layer B is never run as an unverified fallback).
 
-For **plain text** (pasted / `.txt`), `/clean` **requires** Layer B: it applies
-the default strategy (`config/clean_strategy.json`, e.g.
+For **plain text** (pasted / `.txt`), `/clean` applies Layer B by default: it
+runs the default strategy (`config/clean_strategy.json`, e.g.
 `paraphrase@0.8,mlm@0.2`) or the `options.strategy` override after Layer A,
 reports `report.layer_b`, and returns **400** when the required backend isn't
 configured (the `mlm` step needs `transformers` + `roberta-large`; LLM steps
-need the `WATERMARKS_REWRITE_*` config). Markdown/HTML and other containers
+need the `WATERMARKS_REWRITE_*` config). When no rewrite backend is available
+(or the text must not be sent to a model), pass `"options": {"layer_b": false}`
+to run Layer A only; the report says `layer_b: null` and carries a note that
+Layer B did not rewrite the text. With `detect_before`/`detect_after` enabled,
+the note names the stage each reading measures (original input for before,
+Layer A output for after) instead of saying statistical marks were not measured. Markdown/HTML and other containers
 (`.md`, `.html`, `.tex`, `.pdf`, `.docx`, …) are cleaned as containers (metadata +
 Layer A) and do **not** run the Layer B rewrite in `/clean`; apply Layer B to
 their prose by extracting the text and passing it to `/clean` as text, or by
