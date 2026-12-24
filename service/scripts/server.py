@@ -1716,8 +1716,6 @@ def main() -> int:
     )
     p.add_argument("-V", "--version", action="store_true", help="print version and exit")
     for arg in sys.argv[1:]:
-        if arg == "--":
-            break
         opt = arg.split("=", 1)[0]
         if len(opt) >= 3 and "--api-key".startswith(opt):
             print(

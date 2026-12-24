@@ -47,6 +47,8 @@ def test_servers_reject_api_key_argv_and_read_env(
         ["--api-k=argv-secret"],
         ["--a", "argv-secret"],
         ["--a=argv-secret"],
+        ["--", "--api-key", "argv-secret"],
+        ["--", "--api-key=argv-secret"],
     ):
         cli_check = subprocess.run(
             [sys.executable, str(SCRIPTS_DIR / script_name), *cli_args],

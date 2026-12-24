@@ -157,8 +157,6 @@ def main() -> int:
     # NOTE: no --api-key flag on purpose — keys on argv are visible in `ps`
     # and shell history. Set WATERMARKS_SYNTHID_SCORER_API_KEY instead.
     for arg in sys.argv[1:]:
-        if arg == "--":
-            break
         opt = arg.split("=", 1)[0]
         if len(opt) >= 3 and "--api-key".startswith(opt):
             print(
