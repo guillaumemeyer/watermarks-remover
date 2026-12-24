@@ -1548,6 +1548,11 @@ _META_CONTENT_VALUE_RE = re.compile(
 )
 
 
+# Claude Artifact pages use this meta to control safe-area layout. The vendor
+# prefix is a namespace here, not a provenance mark.
+_LAYOUT_META_NAME = "claude:viewport-fit-sides"
+
+
 def _meta_tag_is_ai(tag: str) -> bool:
     """True when an HTML <meta> tag is evidence of a provenance mark.
 
@@ -1566,6 +1571,9 @@ def _meta_tag_is_ai(tag: str) -> bool:
     # Blanking is skipped only when the value is genuinely unterminated, and an
     # unterminated tag keeps the whole-tag scan.
     skeleton = _META_CONTENT_VALUE_RE.sub(r"\g<1>\g<2>\g<2>", tag)
+    # Blank only the known layout name, so the rest of the tag is still scanned.
+    if name.lower() == _LAYOUT_META_NAME:
+        skeleton = skeleton.replace(name, "", 1)
     if AI_META_NAME_RE.search(skeleton) or any(
         h.decode("ascii", "ignore").lower() in skeleton.lower() for h in AI_META_HINTS[:12]
     ):
@@ -2833,12 +2841,12 @@ def _prune_odt_manifest_entries(raw: bytes, dropped: set[str]) -> tuple[bytes, i
 
     def _full_path(tag: str) -> str:
         # Same single/double-quote tolerance as _target_attr (#130).
-        m = re.search(r"\bfull-path\s*=\s*([\"'])(.*?)\1", tag, re.I)
+        m = re.search(r"\smanifest:full-path\s*=\s*([\"'])(.*?)\1", tag, re.I)
         return m.group(2) if m else ""
 
     def _drop(m: re.Match[str]) -> str:
         tag = m.group(0)
-        path = posixpath.normpath(_full_path(tag).lstrip("/"))
+        path = posixpath.normpath(_decode_xml_entities(_full_path(tag)).lstrip("/"))
         if path in ("", "."):
             return tag  # package root — never pruned
         if path in dropped:
@@ -2864,12 +2872,26 @@ def _prune_opf_manifest(raw: bytes, opf_name: str, dropped: set[str]) -> tuple[b
     removed_ids: set[str] = set()
 
     def _attr(tag: str, name: str) -> str:
-        m = re.search(rf'\b{name}\s*=\s*"([^"]*)"', tag, re.I)
-        return m.group(1) if m else ""
+        # XML allows single- or double-quoted attribute values; matching only
+        # double quotes reads a single-quoted href/id/idref as empty, so the
+        # dropped part's <item> and <itemref> survive and dangle (#130's
+        # relationship pruner had the same bug).
+        # Scan the attributes in order instead of searching the raw tag text:
+        # each quoted value is consumed whole, so text that merely looks like
+        # an attribute inside another value (data-note="x href='a.bin'") never
+        # matches, and a full-name comparison keeps a prefixed attribute
+        # (ext:href) from winning the leftmost match over the real one.
+        for m in re.finditer(r"([\w:.-]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')", tag):
+            if m.group(1).lower() == name.lower():
+                return m.group(2) if m.group(2) is not None else m.group(3)
+        return ""
 
     def _drop_item(m: re.Match[str]) -> str:
         tag = m.group(0)
-        href = _attr(tag, "href")
+        # Decode entities before resolving: an XML-escaped href (misc/a&amp;b.bin)
+        # names the same part as the archive member (misc/a&b.bin), the way the
+        # relationship pruner decodes targets (#394).
+        href = _decode_xml_entities(_attr(tag, "href"))
         if not href:
             return tag
         resolved = posixpath.normpath(posixpath.join(base, href))
