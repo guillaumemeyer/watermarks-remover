@@ -31,6 +31,8 @@ def run_hook(payload, *args: str, env: dict[str, str] | None = None):
     # silently decide what mode these tests exercise.
     full_env.pop("WATERMARKS_HOOK_MODE", None)
     full_env.pop("CLAUDE_PLUGIN_OPTION_HOOK_MODE", None)
+    full_env.pop("WATERMARKS_HOOK_EXCLUDE", None)
+    full_env.pop("CLAUDE_PLUGIN_OPTION_HOOK_EXCLUDE", None)
     full_env.update(env or {})
     return subprocess.run(
         [sys.executable, str(HOOK), *args],
@@ -105,6 +107,152 @@ def test_unknown_mode_falls_back_to_check_instead_of_cleaning(marked_file):
     assert result.returncode == EXIT_SHOW_MODEL
     assert marked_file.read_bytes() == MARKED.read_bytes()
     assert "unknown hook mode" in result.stderr
+
+
+# --------------------------------------------------------------------------
+# path excludes (#444)
+# --------------------------------------------------------------------------
+
+
+def test_exclude_from_the_environment_skips_the_file(marked_file):
+    before = marked_file.read_bytes()
+
+    result = run_hook(
+        write_event(marked_file),
+        env={"WATERMARKS_HOOK_EXCLUDE": str(marked_file.parent / "*.md")},
+    )
+
+    assert result.returncode == EXIT_QUIET
+    assert result.stdout == ""
+    assert marked_file.read_bytes() == before
+
+
+def test_exclude_can_come_from_the_plugin_option(marked_file):
+    result = run_hook(
+        write_event(marked_file),
+        env={"CLAUDE_PLUGIN_OPTION_HOOK_EXCLUDE": str(marked_file)},
+    )
+
+    assert result.returncode == EXIT_QUIET
+    assert result.stdout == ""
+
+
+def test_exclude_accepts_comma_separated_globs_and_the_cli_flag(marked_file):
+    patterns = f"{marked_file.parent / 'nope-*.md'}, {marked_file}"
+
+    result = run_hook(write_event(marked_file), "--exclude", patterns)
+
+    assert result.returncode == EXIT_QUIET
+    assert result.stdout == ""
+
+
+def test_exclude_wins_over_clean_mode(marked_file):
+    before = marked_file.read_bytes()
+
+    result = run_hook(
+        write_event(marked_file),
+        "--mode",
+        "clean",
+        env={"WATERMARKS_HOOK_EXCLUDE": str(marked_file)},
+    )
+
+    assert result.returncode == EXIT_QUIET
+    assert marked_file.read_bytes() == before
+
+
+def test_non_matching_exclude_still_reports_marks(marked_file):
+    result = run_hook(
+        write_event(marked_file),
+        env={"WATERMARKS_HOOK_EXCLUDE": str(marked_file.parent / "other-*.md")},
+    )
+
+    assert result.returncode == EXIT_SHOW_MODEL
+    assert "U+200B" in result.stderr
+
+
+def test_unresolvable_tilde_user_pattern_is_skipped_not_fatal(marked_file):
+    # Path.expanduser() raises RuntimeError for an unknown ~user; that must not
+    # abort the list, or a later valid exclusion would never be compared.
+    patterns = f"~no-such-user-here-xyz/notes.md,{marked_file}"
+
+    result = run_hook(write_event(marked_file), "--exclude", patterns)
+
+    assert result.returncode == EXIT_QUIET
+    assert result.stderr == ""
+
+
+def test_backslash_pattern_matches_a_forward_slash_path(marked_file):
+    # The same glob may arrive with Windows separators even on POSIX hosts.
+    native = str(marked_file)
+    forwarded = native.replace(os.sep, "/")
+    pattern = forwarded.replace("/", "\\")
+
+    result = run_hook(write_event(marked_file), "--exclude", pattern)
+
+    assert result.returncode == EXIT_QUIET
+    assert result.stdout == ""
+
+
+def test_exclude_matches_a_session_relative_pattern(tmp_path):
+    # A user writes `docs/internal/*`, not the absolute path the hook receives.
+    docs_dir = tmp_path / "docs" / "internal"
+    docs_dir.mkdir(parents=True)
+    target = docs_dir / "note.md"
+    target.write_bytes(MARKED.read_bytes())
+
+    result = run_hook(write_event(target, cwd=tmp_path), "--exclude", "docs/internal/*")
+
+    assert result.returncode == EXIT_QUIET
+    assert result.stdout == ""
+
+
+def test_relative_pattern_does_not_match_a_path_outside_the_session(tmp_path):
+    outside = tmp_path / "elsewhere" / "docs" / "internal"
+    outside.mkdir(parents=True)
+    target = outside / "note.md"
+    target.write_bytes(MARKED.read_bytes())
+    project = tmp_path / "project"
+    project.mkdir()
+
+    result = run_hook(write_event(target, cwd=project), "--exclude", "docs/internal/*")
+
+    assert result.returncode == EXIT_SHOW_MODEL
+
+
+def test_repeated_exclude_flags_accumulate(tmp_path):
+    target = tmp_path / "draft.md"
+    target.write_bytes(MARKED.read_bytes())
+
+    result = run_hook(
+        write_event(target),
+        "--exclude",
+        "nope-*.md",
+        "--exclude",
+        str(target),
+    )
+
+    assert result.returncode == EXIT_QUIET
+    assert result.stdout == ""
+
+
+def test_cli_exclude_overrides_the_environment(marked_file):
+    # Precedence matches `--mode`: an explicit flag beats an inherited value,
+    # so a shell-wide exclude cannot silently win over the invocation.
+    result = run_hook(
+        write_event(marked_file),
+        "--exclude",
+        str(marked_file),
+        env={"WATERMARKS_HOOK_EXCLUDE": str(marked_file.parent / "other-*.md")},
+    )
+    assert result.returncode == EXIT_QUIET
+
+    result = run_hook(
+        write_event(marked_file),
+        "--exclude",
+        str(marked_file.parent / "other-*.md"),
+        env={"WATERMARKS_HOOK_EXCLUDE": str(marked_file)},
+    )
+    assert result.returncode == EXIT_SHOW_MODEL
 
 
 # --------------------------------------------------------------------------
@@ -349,3 +497,66 @@ def test_plugin_option_sets_the_mode_like_the_env_var(marked_file):
 
     assert result.returncode == EXIT_QUIET
     assert "​" not in marked_file.read_text(encoding="utf-8")
+
+
+def _symlink_or_skip(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"symlinks unavailable: {exc}")
+
+
+def test_clean_follows_a_symlink_and_keeps_the_link(tmp_path):
+    # os.replace swaps the directory entry it is given; handing it the link
+    # would replace the link and leave the file the editor actually wrote
+    # untouched.
+    target = tmp_path / "real.md"
+    target.write_bytes(MARKED.read_bytes())
+    link = tmp_path / "linked.md"
+    _symlink_or_skip(link, Path(target.name))
+
+    result = run_hook(write_event(link), "--mode", "clean")
+
+    assert result.returncode == EXIT_QUIET
+    assert link.is_symlink()
+    assert link.resolve() == target.resolve()
+    assert "​" not in target.read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX mode bits")
+def test_clean_preserves_the_targets_permissions_through_a_symlink(tmp_path):
+    target = tmp_path / "script.md"
+    target.write_bytes(MARKED.read_bytes())
+    target.chmod(0o755)
+    link = tmp_path / "linked-script.md"
+    _symlink_or_skip(link, Path(target.name))
+
+    result = run_hook(write_event(link), "--mode", "clean")
+
+    assert result.returncode == EXIT_QUIET
+    assert link.is_symlink()
+    assert target.stat().st_mode & 0o777 == 0o755
+
+
+def test_clean_refuses_a_dangling_symlink(tmp_path):
+    sys.path.insert(0, str(ROOT / "service" / "scripts"))
+    import hook_written_file
+
+    link = tmp_path / "dangling.md"
+    _symlink_or_skip(link, Path("missing.md"))
+
+    assert hook_written_file.run_clean(link) == EXIT_HOOK_ERROR
+    assert link.is_symlink()
+
+
+def test_clean_refuses_a_symlink_to_a_directory(tmp_path):
+    sys.path.insert(0, str(ROOT / "service" / "scripts"))
+    import hook_written_file
+
+    directory = tmp_path / "dir"
+    directory.mkdir()
+    link = tmp_path / "dir-link"
+    _symlink_or_skip(link, Path(directory.name))
+
+    assert hook_written_file.run_clean(link) == EXIT_HOOK_ERROR
+    assert link.is_symlink()

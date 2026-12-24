@@ -27,6 +27,12 @@
       "title": "Hook mode",
       "description": "What the PostToolUse hook does with files the agent writes: 'check' reports provenance marks and leaves the file alone, 'clean' strips them in place.",
       "default": "check"
+    },
+    "hook_exclude": {
+      "type": "string",
+      "title": "Hook exclude globs",
+      "description": "Comma-separated glob patterns for paths the PostToolUse hook must ignore, for example ~/.claude/projects/*/memory/*. Empty means no excludes.",
+      "default": ""
     }
   }
 }
