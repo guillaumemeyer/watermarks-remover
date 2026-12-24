@@ -4,7 +4,7 @@ description: >
   Remove multi-vendor AI provenance marks: invisible Unicode (Layer A), statistical
   text watermarks via rewrite (Layer B, always offer), and C2PA/EXIF/XMP/container
   metadata on PNG/JPEG/WebP/SVG/PDF/DOCX/ODT/HTML/MD/TEX. Covers Claude, Gemini/SynthID-class,
-  OpenAI provenance, and open-LLM sampling marks. Use when the user asks to strip
+  Mistral/Keyrings, OpenAI provenance, and open-LLM sampling marks. Use when the user asks to strip
   watermarks, remove C2PA/Content Credentials, clean AI metadata, remove invisible
   Unicode, anti-detect clean AI output, or runs /remove-ai-marks (aliases:
   /remove-claude-marks).
@@ -17,7 +17,7 @@ Multi-vendor anti-detection hygiene for **text** (Unicode + statistical rewrite)
 Read if needed:
 
 - `references/mark-classes.md` — Unicode / sampling / C2PA / containers
-- `references/vendor-notes.md` — Claude, Gemini/SynthID, OpenAI, open-LLM
+- `references/vendor-notes.md` — Claude, Gemini/SynthID, Mistral, OpenAI, open-LLM
 - `references/removal-matrix.md` — which layer when
 - `references/ethics.md` — intended use
 - `references/how-claude-marks.md` — Anthropic-specific detail
@@ -37,16 +37,25 @@ WM="${WATERMARKS_SERVICE_URL:-http://127.0.0.1:8765}"
 ```
 
 The service is started either by the operator (`docker compose up -d`, or a
-published GHCR image) or locally (`make serve`). **Always check it first**, and
-stop with a clear message if it is unreachable — never fall back to local
-cleaning:
+published GHCR image) or locally (`make serve`).
+
+### Mandatory Preflight Check
+
+**Always run this preflight before any inspect, detect, or clean command:**
 
 ```bash
 AUTH_HEADER=()
 if [ -n "$WATERMARKS_SERVER_API_KEY" ]; then
+  if [[ "$WM" =~ ^http:// && ! "$WM" =~ ^http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?(/|$) ]]; then
+    echo "Refusing to send API key over plain remote HTTP: $WM" >&2
+    exit 1
+  fi
   AUTH_HEADER=(-H "Authorization: Bearer $WATERMARKS_SERVER_API_KEY")
 fi
-curl -sf "${AUTH_HEADER[@]}" "$WM/health"
+HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --connect-timeout 2 --max-time 5 \
+  "${AUTH_HEADER[@]}" \
+  "$WM/health")
+test "$HTTP_STATUS" = "200"
 # {"ok": true, "version": "..."}
 ```
 
@@ -55,6 +64,18 @@ the health check and capabilities) needs `-H "Authorization: Bearer $WATERMARKS_
 loopback; when the service runs on another host, set `WATERMARKS_SERVICE_URL`
 to an `https://` URL so the token is not sent in cleartext, and do not add
 `-L` (a redirect could forward the token to another host).
+
+### Fail-Closed Refusal Contract
+
+If the preflight health check fails, times out, or returns a non-200 exit code:
+**STOP immediately. Do not inspect, do not clean, and do not modify any files or text.**
+
+You MUST emit this exact refusal notice:
+
+> "The watermarks-remover service is offline or unreachable at $WM. No files or text have been modified. Start the service with `make serve` or `docker compose up -d` before retrying."
+
+**PROHIBITION (FAIL CLOSED):**
+NEVER attempt to substitute an assistant-authored rewrite or unverified model paraphrasing when the service is unreachable. Improvising a rewrite without deterministic Layer A stripping and metadata cleansing produces false confidence and violates privacy guarantees (#196). If the service is down, the operation is aborted.
 
 ### Capabilities
 
@@ -153,6 +174,8 @@ mostly just send the file.
 
 ### 2. Inspect first
 
+Check `$WM/health` first. If unreachable, emit the refusal contract and stop immediately.
+
 ```bash
 curl -s -X POST "${AUTH_HEADER[@]}" "$WM/inspect" -H 'Content-Type: application/json' \
   -d "{\"file\": \"$(base64 < path | tr -d '\n')\", \"name\": \"$(basename path)\"}"
@@ -183,9 +206,14 @@ Or fold detection into the clean: `/clean` with
 `text_detectors.before/after` (text) or `synthid_before/synthid_after`
 (images) in the report. MarkLLM is same-config-only research; Claude's
 detector is not public yet. (Google retired its SynthID-text detector on
-the API in Aug 2026 — see `references/vendor-notes.md`.)
+the API in Aug 2026 — see `references/vendor-notes.md`.) Mistral's own
+detection API (`POST /v1/watermarking/detect`, API key required) is a
+vendor oracle for Mistral Serverless/Private Cloud output, but it is
+external: `/detect` never calls it.
 
 ### 3. Deterministic clean (always for matching inputs)
+
+Check `$WM/health` first. If unreachable, emit the refusal contract and stop immediately.
 
 **Any supported file (unified):**
 
@@ -211,7 +239,7 @@ curl -s -X POST "${AUTH_HEADER[@]}" "$WM/clean" -H 'Content-Type: application/js
 
 ### 4. Layer B — always offer rewrite (prose)
 
-After Layer A, **always propose** a statistical-mark reduction pass for natural-language content. Do not skip this step silently.
+After Layer A, **always propose** a statistical-mark reduction pass for natural-language content. Do not skip this step silently. (If the service was unreachable for Layer A, remember that Layer B is never run as an unverified fallback).
 
 For **plain text** (pasted / `.txt`), `/clean` **requires** Layer B: it applies
 the default strategy (`config/clean_strategy.json`, e.g.
@@ -333,7 +361,7 @@ Always state:
 ## Limitations
 
 - Layer A does **not** remove token-sampling watermarks.
-- Layer B cannot be gold-verified without vendor detectors / keys. Optional MarkLLM/MarkDiffusion harnesses (service `harness` containers) verify a specific scheme config before/after, but same-config-only and not a vendor-detector oracle.
+- Layer B cannot be gold-verified without vendor detectors / keys. Mistral's detection API is a vendor oracle for Mistral Serverless/Private Cloud output; elsewhere, optional MarkLLM/MarkDiffusion harnesses (service `harness` containers) verify a specific scheme config before/after, but same-config-only and not a vendor-detector oracle.
 - PDF strip is best-effort without `exiftool`, and incomplete without `qpdf` server-side.
 - PDF metadata carried *inside* an embedded image (scan, Photoshop export) needs
   `ghostscript` server-side as well — check `/capabilities`. The default

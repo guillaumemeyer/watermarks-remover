@@ -127,6 +127,91 @@ def test_html_data_ai_prefix_attributes_not_ai():
     assert "no HTML AI meta removed" in actions
 
 
+def test_html_data_ai_attribute_value_with_embedded_quote_stripped_whole():
+    # Regression: the data-ai* scan used `[^"']*` for the value, which stops at
+    # the *other* quote character. A double-quoted value holding an apostrophe
+    # was truncated mid-value: clean_html dropped only `data-ai-summary="Bob'`
+    # and left `s review"` behind, corrupting the tag (same class as #373).
+    html = (
+        "<html><body>"
+        '<div class="wrap" data-ai-summary="Bob\'s review of the page">text</div>'
+        "<span data-ai-note='say \"hi\" now'>more</span>"
+        "</body></html>"
+    )
+    _c2, has_ai, findings, _ = inspect_html(html)
+    assert has_ai, findings
+    cleaned, _actions = clean_html(html)
+    assert "data-ai-summary" not in cleaned
+    assert "data-ai-note" not in cleaned
+    assert '<div class="wrap">text</div>' in cleaned
+    assert "<span>more</span>" in cleaned
+    # No half-removed value may leak into the tag.
+    assert "review of the page" not in cleaned
+    assert 'say "hi"' not in cleaned
+
+
+def test_html_data_ai_attribute_value_spanning_newlines_matched_whole():
+    # Regression: without re.S, `.` cannot match line breaks, so a quoted
+    # data-ai* value containing a newline was missed by inspect_html and
+    # left in the document by clean_html (the pre-`\"`-aware `[^"']*`
+    # pattern did match newlines).
+    html = '<html><body><div data-ai-note="first\nsecond">text</div></body></html>'
+    _c2, has_ai, findings, _ = inspect_html(html)
+    assert has_ai, findings
+    cleaned, _actions = clean_html(html)
+    assert "data-ai-note" not in cleaned
+    assert "first" not in cleaned and "second" not in cleaned
+    assert "<div>text</div>" in cleaned
+
+
+def test_html_data_ai_in_body_prose_untouched():
+    # Follow-up regression: the scan ran on the full document text, so prose
+    # that merely mentions `data-ai="..."` lost the quoted words it held --
+    # visible text, not provenance. Only real attributes inside start tags
+    # may be flagged or stripped.
+    html = '<p>Set data-ai="Bob\'s note" in prose.</p>'
+    _c2, has_ai, findings, _ = inspect_html(html)
+    assert not has_ai, findings
+    cleaned, actions = clean_html(html)
+    assert cleaned == html
+    assert "no HTML AI meta removed" in actions
+
+
+def test_html_data_ai_inside_other_attribute_value_untouched():
+    # `data-ai=` text inside another attribute's quoted value is not an
+    # attribute; the real data-ai* attribute in the same tag still goes.
+    html = '<div title="keep data-ai=\'x\' here" data-ai="real">text</div>'
+    _c2, has_ai, findings, _ = inspect_html(html)
+    assert has_ai, findings
+    assert findings == ['attr: data-ai="real"'], findings
+    cleaned, _actions = clean_html(html)
+    assert "keep data-ai='x' here" in cleaned
+    assert 'data-ai="real"' not in cleaned
+    assert "<div title=\"keep data-ai='x' here\">text</div>" in cleaned
+
+
+def test_html_unquoted_value_quote_is_literal():
+    # A quote inside an unquoted attribute value (e.g. title=it's) is literal
+    # text, not the opening of a quoted region; only quotes right after '='
+    # open one. Before the '=' guard this tag scanned as unterminated.
+    html = '<div title=it\'s data-ai="x">text</div>'
+    _c2, has_ai, findings, _ = inspect_html(html)
+    assert has_ai, findings
+    cleaned, _actions = clean_html(html)
+    assert 'data-ai="x"' not in cleaned
+    assert "<div title=it's>text</div>" in cleaned
+
+
+def test_html_data_ai_value_with_tag_close_char_stripped():
+    # Quote-aware tag scanning: a '>' inside a quoted value must not end the
+    # tag and hide the attribute from the strip.
+    html = '<div data-ai="a>b">text</div>'
+    cleaned, _actions = clean_html(html)
+    assert "data-ai" not in cleaned
+    assert "a>b" not in cleaned
+    assert "<div>text</div>" in cleaned
+
+
 @pytest.mark.parametrize(
     "attr",
     ['data-ai="gpt"', 'data-ai-generated="yes"', "data-ai_model='gpt'"],
@@ -1315,3 +1400,180 @@ def test_clean_container_refuses_open_office_document(tmp_path: Path):
         clean_container(path, dest)
 
     assert not dest.exists()
+
+
+def test_unknown_extension_html_with_svg_sniffs_as_html():
+    """An unknown-extension HTML document containing inline SVG sniffs as HTML, not SVG."""
+    data = (
+        b"<!DOCTYPE html>\n"
+        b'<html><head><meta name="generator" content="Claude"></head>\n'
+        b'<body><svg width="10" height="10"><circle r="4"/></svg>\n'
+        b"<p>hello</p></body></html>"
+    )
+    assert detect_container_format(Path("page.hbs"), data) == "html"
+    assert detect_container_format(Path("page"), data) == "html"
+
+    # And an actual SVG still sniffs as SVG
+    svg_data = b'<svg width="10" height="10"><circle r="4"/></svg>'
+    assert detect_container_format(Path("icon"), svg_data) == "svg"
+
+
+def test_self_closing_xml_text_tags_do_not_corrupt_office_or_odt():
+    import xml.etree.ElementTree as ET
+
+    from container_meta import (
+        _scrub_docx_text,
+        _scrub_odt_text,
+        _scrub_pptx_text,
+        _scrub_xlsx_text,
+    )
+
+    docx_xml = (
+        '<?xml version="1.0"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        "<w:body><w:p>"
+        "<w:r><w:t/></w:r>"
+        "<w:r><w:rPr><w:b/></w:rPr><w:t>Hello\u200bWorld</w:t></w:r>"
+        "</w:p></w:body></w:document>"
+    )
+    cleaned_docx, removed, _ = _scrub_docx_text(docx_xml)
+    assert removed == 1
+    assert "<w:t/>" in cleaned_docx
+    assert "&lt;/w:r&gt;" not in cleaned_docx
+    ET.fromstring(cleaned_docx)  # noqa: S314
+
+    xlsx_xml = (
+        '<?xml version="1.0"?>'
+        '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        "<si><t/></si><si><t>Quarterly\u200bReport</t></si>"
+        "</sst>"
+    )
+    cleaned_xlsx, removed, _ = _scrub_xlsx_text(xlsx_xml)
+    assert removed == 1
+    assert "<t/>" in cleaned_xlsx
+    assert "QuarterlyReport" in cleaned_xlsx
+    ET.fromstring(cleaned_xlsx)  # noqa: S314
+
+    pptx_xml = (
+        '<?xml version="1.0"?>'
+        '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        "<a:r><a:t/></a:r><a:r><a:t>Slide\u200bTitle</a:t></a:r>"
+        "</p:sld>"
+    )
+    cleaned_pptx, removed, _ = _scrub_pptx_text(pptx_xml)
+    assert removed == 1
+    assert "<a:t/>" in cleaned_pptx
+    assert "SlideTitle" in cleaned_pptx
+    ET.fromstring(cleaned_pptx)  # noqa: S314
+
+    odt_xml = (
+        '<?xml version="1.0"?>'
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">'
+        '<text:p text:style-name="Standard"/>\n'
+        '<text:p text:style-name="Standard">Hello\u200bWorld</text:p>'
+        "</office:document-content>"
+    )
+    cleaned_odt, removed, _ = _scrub_odt_text(odt_xml)
+    assert removed == 1
+    assert '<text:p text:style-name="Standard"/>' in cleaned_odt
+    assert "HelloWorld" in cleaned_odt
+    ET.fromstring(cleaned_odt)  # noqa: S314
+
+
+def test_self_closing_xml_metadata_tags_do_not_swallow_epub_or_svg():
+    import xml.etree.ElementTree as ET
+
+    from container_meta import _scrub_epub_opf
+
+    opf = (
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+        '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        '<meta name="cover" content="cover-img"/>'
+        '<dc:identifier id="uid">urn:uuid:1234</dc:identifier>'
+        "<dc:title>My Great Novel</dc:title>"
+        "<dc:language>en</dc:language>"
+        "<dc:creator/>"
+        "<dc:title>Subtitle</dc:title>"
+        "<dc:creator>Claude</dc:creator>"
+        '<meta property="generator">Claude</meta>'
+        "</metadata></package>"
+    )
+    cleaned_opf, _actions = _scrub_epub_opf(opf)
+    assert "My Great Novel" in cleaned_opf
+    assert "urn:uuid:1234" in cleaned_opf
+    assert '<meta name="cover" content="cover-img"/>' in cleaned_opf
+    assert "Subtitle" in cleaned_opf
+    assert "Claude" not in cleaned_opf
+    ET.fromstring(cleaned_opf)  # noqa: S314
+
+    svg = (
+        b'<svg xmlns="http://www.w3.org/2000/svg">'
+        b'<metadata/><rect width="10" height="10"/><metadata>Claude</metadata>'
+        b"</svg>"
+    )
+    cleaned_svg, _actions = clean_svg(svg)
+    assert b'<rect width="10" height="10"/>' in cleaned_svg
+    assert b"Claude" not in cleaned_svg
+    ET.fromstring(cleaned_svg)  # noqa: S314
+
+    svg_quoted = (
+        b'<svg xmlns="http://www.w3.org/2000/svg">'
+        b'<metadata data-note="/>"/>'
+        b'<rect width="10" height="10"/>'
+        b'<metadata data-note="/>">Claude</metadata>'
+        b"</svg>"
+    )
+    cleaned_svg_quoted, _actions = clean_svg(svg_quoted)
+    assert b'<rect width="10" height="10"/>' in cleaned_svg_quoted
+    assert b"Claude" not in cleaned_svg_quoted
+    ET.fromstring(cleaned_svg_quoted)  # noqa: S314
+
+    opf_quoted = (
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+        '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        '<dc:creator data-note="/>"/>'
+        "<dc:title>Kept Title</dc:title>"
+        '<dc:creator data-note="/>">Claude</dc:creator>'
+        "</metadata></package>"
+    )
+    cleaned_opf_quoted, _actions = _scrub_epub_opf(opf_quoted)
+    assert "Kept Title" in cleaned_opf_quoted
+    assert "Claude" not in cleaned_opf_quoted
+    ET.fromstring(cleaned_opf_quoted)  # noqa: S314
+
+
+def test_self_closing_xml_scanners_stay_linear_on_repeated_openers():
+    import time
+
+    from container_meta import _scrub_docx_text, _scrub_epub_opf
+
+    for payload in (
+        "<w:t " * 8000 + "/>",
+        "<w:t " * 8000 + "/></w:t>",
+        "<w:t " * 8000,
+    ):
+        t0 = time.perf_counter()
+        out, removed, replaced = _scrub_docx_text(payload)
+        elapsed = time.perf_counter() - t0
+        assert elapsed < 0.5, f"took {elapsed:.3f}s"
+        assert out == payload
+        assert removed == 0 and replaced == 0
+
+    for payload in (
+        "<dc:creator " * 8000 + "/>",
+        "<dc:creator " * 8000 + "/></dc:creator>",
+    ):
+        t0 = time.perf_counter()
+        out, _actions = _scrub_epub_opf(payload)
+        elapsed = time.perf_counter() - t0
+        assert elapsed < 0.5, f"took {elapsed:.3f}s"
+        assert out == payload
+
+    svg_flood = b"<metadata " * 8000 + b"/></metadata>"
+    t0 = time.perf_counter()
+    cleaned_svg, _actions = clean_svg(svg_flood)
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 0.5, f"took {elapsed:.3f}s"
+    assert cleaned_svg == svg_flood
