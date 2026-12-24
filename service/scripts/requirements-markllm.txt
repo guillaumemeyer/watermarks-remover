@@ -25,7 +25,7 @@ accelerate==1.16.0
 SentencePiece==0.2.3
 nltk==3.10.4
 jieba==0.42.1
-tqdm==4.70.1
+tqdm==4.70.2
 matplotlib==3.11.1
 Cython==3.3.2
 numpy==2.5.3
