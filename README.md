@@ -111,7 +111,18 @@ convention of check-by-default:
 
 Set the mode from the plugin's settings (**Hook mode** in `/plugin manage`,
 read by the hook as `CLAUDE_PLUGIN_OPTION_HOOK_MODE`), or with
-`WATERMARKS_HOOK_MODE=clean` in the environment. The hook command deliberately
+`WATERMARKS_HOOK_MODE=clean` in the environment.
+
+Paths can be excluded from the hook entirely with a comma-separated glob list:
+set **Hook exclude globs** in `/plugin manage` (read as
+`CLAUDE_PLUGIN_OPTION_HOOK_EXCLUDE`), or `WATERMARKS_HOOK_EXCLUDE` in the
+environment, or `--exclude` when wiring the script directly (repeat the flag for
+several patterns). `--exclude` wins over the two environment sources, the same
+way `--mode` does. Patterns match the written file's absolute path or its path
+relative to the session's working directory, with `~` expansion and either slash
+style, so `docs/internal/*` works as written and
+`~/.claude/projects/*/memory/*` keeps Claude Code's own memory files out of the
+guard. Excludes apply in both `check` and `clean` modes. The hook command deliberately
 does **not** interpolate `${user_config.hook_mode}`: Claude Code refuses to run
 a hook that references an option the user has never opened `/plugin manage` to
 set — a declared `default` does not satisfy it — so interpolating it would mean
@@ -316,6 +327,11 @@ python3 "$SCRIPTS/rewrite_text.py" draft.md --backend print-prompt --tactic para
 python3 "$SCRIPTS/inspect_image.py" shot.png
 python3 "$SCRIPTS/clean_image.py" shot.png -o shot.cleaned.png
 ```
+
+For text input, `clean_file.py --in-place` leaves an already-clean file untouched
+and creates no `.bak`. When cleaning changes the text, the destination and its
+`.bak` keep the original file's ordinary permission bits (`0o777`; special mode
+bits and extended attributes are not preserved).
 
 ### Text tools refuse binary input
 
@@ -522,10 +538,12 @@ Checks `wr-core` via `GET /health` and runs each harness/heavy service with `--h
 
 ### Configuration (env vars for docker compose)
 
-**Text cleaning requires Layer B configuration** — the Layer B rewrite is a
-required step for `POST /clean` on text, so the core service needs the rewrite
-backend set up, or text cleaning returns HTTP 400. Image/container metadata
-cleaning works out of the box. For text you must configure the Layer B strategy
+**Text cleaning requires Layer B configuration** — the Layer B rewrite is the
+default step for `POST /clean` on text, so the core service needs the rewrite
+backend set up, or text cleaning returns HTTP 400. A caller that wants the
+deterministic half alone can pass `"options": {"layer_b": false}`; the service
+then runs Layer A only and reports `layer_b: null` with an explanatory note.
+Image/container metadata cleaning works out of the box. For text you must configure the Layer B strategy
 dependencies: `transformers` + `roberta-large` (for the default `mlm` step) and
 the `WATERMARKS_REWRITE_*` LLM config (for the `paraphrase` step):
 
@@ -574,8 +592,10 @@ set -a; . ./.env; set +a; python3 service/scripts/rewrite_text.py /tmp/x.txt -o 
 | `WATERMARKS_CLEAN_STRATEGY_FILE` | `server.py` `/clean` | Path to the Layer B strategy config JSON (default `config/clean_strategy.json`) |
 | `WATERMARKS_GUMBEL_KEY` | `detect_gumbel.py` / `text_detectors.py` | Secret key for keyed-Gumbel (EXP) same-key replay (e.g. `0x…`); preferred over argv — never logged |
 
-**Layer B is required for text cleaning.** `/clean` always applies the default
-strategy (from `config/clean_strategy.json`, `{"default_strategy": "paraphrase@0.8,mlm@0.2"}`) to a text file after Layer A, unless the request passes its own `"strategy"` option (an ordered `tactic@intensity` list). A strategy step is `tactic@intensity`; the `mlm` step needs `transformers` + `roberta-large`, and any LLM step (`paraphrase`, `humanize`, …) needs the `WATERMARKS_REWRITE_*` config. If the required backend/model isn't configured — or no strategy is available — `/clean` **rejects the request with a 400**. Precedence for the config path: `--strategy-config` CLI flag > `WATERMARKS_CLEAN_STRATEGY_FILE` env var > the default `config/clean_strategy.json`.
+**Layer B is the default for text cleaning.** `/clean` applies the default
+strategy (from `config/clean_strategy.json`, `{"default_strategy": "paraphrase@0.8,mlm@0.2"}`) to a text file after Layer A, unless the request passes its own `"strategy"` option (an ordered `tactic@intensity` list). A strategy step is `tactic@intensity`; the `mlm` step needs `transformers` + `roberta-large`, and any LLM step (`paraphrase`, `humanize`, …) needs the `WATERMARKS_REWRITE_*` config. If the required backend/model isn't configured — or no strategy is available — `/clean` **rejects the request with a 400**.
+
+To skip Layer B deliberately, pass `"options": {"layer_b": false}`: the response still runs Layer A, reports `"layer_b": null`, and adds a note that Layer B did not rewrite the text. When `detect_before`/`detect_after` are also enabled, the note names the stage each reading covers — the before reading measures the original input, the after reading measures the Layer A output — instead of claiming statistical watermarks were not measured. Combining `layer_b: false` with `strategy` is rejected (400), so the opt-out is never silently overridden. Precedence for the config path: `--strategy-config` CLI flag > `WATERMARKS_CLEAN_STRATEGY_FILE` env var > the default `config/clean_strategy.json`.
 
 Images publish automatically on `v*` tags via [`.github/workflows/release-images.yml`](.github/workflows/release-images.yml).
 
@@ -1254,6 +1274,20 @@ Third-party projects that wrap or complement this repository, listed for discove
 ### Simple Unmark: privacy-preserving SaaS
 
 [Simple Unmark](https://simpleunmark.com) makes `watermarks-remover` available through a simple web app, currently for text only, with no installation or server setup. The service preserves privacy by default without retaining submitted content. Confidential mode runs the remover in a trusted execution environment (TEE), adding cryptographic verification and hardware-backed protection against infrastructure operators accessing content during processing. An independent project with an [open-source core](https://github.com/SimpleUnmark/confidential). See the [privacy architecture](https://github.com/SimpleUnmark/confidential/blob/main/docs/architecture.md) for guarantees and scope.
+
+### CleanMarks — self-hosted Docker web UI
+
+[CleanMarks](https://github.com/MobiusIndex/cleanmarks) is an independent, MIT-licensed web UI
+distributed as a single self-contained container (`indexmobius/cleanmarks` on Docker Hub): it
+embeds this project's official image as the engine, so `docker run` alone is enough, and the
+compose file in that repository is only an optional two-container split. A thin proxy calls the
+engine's `/clean` and `/inspect` service and adds drag-and-drop and folder upload with parallel
+batches, streaming passthrough for large files, before/after image comparison, ZIP export, and a
+Chinese/English interface. Layer B text rewriting is optional: it offers presets for 16 providers
+plus a custom OpenAI-compatible endpoint, and the provider key lives in the browser's
+`localStorage` — only when the user ticks "remember", so it survives a restart — and is forwarded
+per request by the local proxy, which never writes it to disk. It is a separate codebase and is
+not affiliated with this project; see its README for scope and limits.
 
 ### Adding a project
 
