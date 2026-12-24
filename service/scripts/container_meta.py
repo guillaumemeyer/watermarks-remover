@@ -575,20 +575,45 @@ def _iter_tag_blocks(text, open_re, close_re):
     collected once with finditer and consumed by a forward pointer, so an
     unbounded run of unclosed opening tags costs one pass, not one rescan per
     opening tag.
+
+    For XML/HTML element start tags on str inputs (opening matches starting
+    with ``<`` that are not comments, declarations, or processing
+    instructions), the opening tag boundary is resolved with ``_find_tag_end``
+    so quoted ``>`` / ``/>`` attribute values are handled accurately, and
+    self-closing empty elements (``<tag .../>``) are skipped in linear time.
     """
     closes = list(close_re.finditer(text))
+    if not closes:
+        return
     ci = 0
-    last_end = 0
-    for om in open_re.finditer(text):
-        if om.start() < last_end:
-            continue
-        while ci < len(closes) and closes[ci].start() < om.end():
+    pos = 0
+    is_str = isinstance(text, str)
+    while True:
+        om = open_re.search(text, pos)
+        if om is None:
+            return
+        start = om.start()
+        if (
+            is_str
+            and text.startswith("<", start)
+            and not text.startswith(("<!--", "<?", "<!"), start)
+        ):
+            open_end = _find_tag_end(text, start)
+            if open_end <= start + 1 or text[open_end - 1] != ">":
+                pos = open_end
+                continue
+            if text[open_end - 2 : open_end] == "/>":
+                pos = open_end
+                continue
+        else:
+            open_end = om.end()
+        while ci < len(closes) and closes[ci].start() < open_end:
             ci += 1
         if ci >= len(closes):
             return
         cm = closes[ci]
-        yield om.start(), om.end(), cm.start(), cm.end()
-        last_end = cm.end()
+        yield start, open_end, cm.start(), cm.end()
+        pos = cm.end()
 
 
 def _drop_tag_blocks(text, open_re, close_re):
@@ -1913,9 +1938,9 @@ def clean_html(text: str) -> tuple[str, list[str]]:
 # Opening/closing tag patterns for the linear block scans below. Kept as
 # separate open/close halves: the lazy ".*?</close>" form is quadratic when
 # many opening tags have no closing tag (see _iter_tag_blocks).
-_SVG_METADATA_OPEN_RE = re.compile(r"<metadata\b[^>]*>", re.I)
+_SVG_METADATA_OPEN_RE = re.compile(r"<metadata(?=[ \t\r\n\f/>])", re.I)
 _SVG_METADATA_CLOSE_RE = re.compile(r"</metadata\s*>", re.I)
-_SVG_XMPMETA_OPEN_RE = re.compile(r"<x:xmpmeta\b[^>]*>", re.I)
+_SVG_XMPMETA_OPEN_RE = re.compile(r"<x:xmpmeta(?=[ \t\r\n\f/>])", re.I)
 _SVG_XMPMETA_CLOSE_RE = re.compile(r"</x:xmpmeta\s*>", re.I)
 _SVG_COMMENT_OPEN_RE = re.compile(r"<!--")
 # HTML comment end tags are "-->" or "--!>" (CodeQL: bad HTML filtering
@@ -2209,9 +2234,9 @@ def clean_svg(data: bytes) -> tuple[bytes, list[str]]:
 # ---------------------------------------------------------------------------
 
 # Open/close tag halves for the linear metadata-block scans in clean_odt.
-_ODT_GENERATOR_OPEN_RE = re.compile(r"<meta:generator\b[^>]*>", re.I)
+_ODT_GENERATOR_OPEN_RE = re.compile(r"<meta:generator(?=[ \t\r\n\f/>])", re.I)
 _ODT_GENERATOR_CLOSE_RE = re.compile(r"</meta:generator\s*>", re.I)
-_DC_CREATOR_OPEN_RE = re.compile(r"<dc:creator\b[^>]*>", re.I)
+_DC_CREATOR_OPEN_RE = re.compile(r"<dc:creator(?=[ \t\r\n\f/>])", re.I)
 _DC_CREATOR_CLOSE_RE = re.compile(r"</dc:creator\s*>", re.I)
 
 DOCX_META_PARTS = (
@@ -2574,7 +2599,7 @@ def _scrub_docx_text(xml_text: str, *, normalize_spaces: bool = True) -> tuple[s
     """
     return _scrub_text_runs(
         xml_text,
-        re.compile(r"<w:t\b[^>]*>"),
+        re.compile(r"<w:t(?=[ \t\r\n\f/>])"),
         re.compile(r"</w:t>"),
         normalize_spaces=normalize_spaces,
     )
@@ -2583,7 +2608,10 @@ def _scrub_docx_text(xml_text: str, *, normalize_spaces: bool = True) -> tuple[s
 def _scrub_xlsx_text(xml_text: str, *, normalize_spaces: bool = True) -> tuple[str, int, int]:
     """Run Layer A over the ``<t>`` text elements of an XLSX part."""
     return _scrub_text_runs(
-        xml_text, re.compile(r"<t\b[^>]*>"), re.compile(r"</t>"), normalize_spaces=normalize_spaces
+        xml_text,
+        re.compile(r"<t(?=[ \t\r\n\f/>])"),
+        re.compile(r"</t>"),
+        normalize_spaces=normalize_spaces,
     )
 
 
@@ -2591,7 +2619,7 @@ def _scrub_pptx_text(xml_text: str, *, normalize_spaces: bool = True) -> tuple[s
     """Run Layer A over the ``<a:t>`` text elements of a PPTX part."""
     return _scrub_text_runs(
         xml_text,
-        re.compile(r"<a:t\b[^>]*>"),
+        re.compile(r"<a:t(?=[ \t\r\n\f/>])"),
         re.compile(r"</a:t>"),
         normalize_spaces=normalize_spaces,
     )
@@ -2613,7 +2641,7 @@ def _scrub_odt_text(xml_text: str, *, normalize_spaces: bool = True) -> tuple[st
     out = []
     last = 0
     for os_, oe, cs_, ce in _iter_tag_blocks(
-        xml_text, re.compile(r"<text:p\b[^>]*>"), re.compile(r"</text:p>")
+        xml_text, re.compile(r"<text:p(?=[ \t\r\n\f/>])"), re.compile(r"</text:p>")
     ):
         open_tag = xml_text[os_:oe]
         inner = xml_text[oe:cs_]
@@ -2675,7 +2703,7 @@ def _inspect_odt_text(xml_text: str) -> tuple[int, list[dict]]:
     total = 0
     hits: list[dict] = []
     for _, oe, cs_, _ in _iter_tag_blocks(
-        xml_text, re.compile(r"<text:p\b[^>]*>"), re.compile(r"</text:p>")
+        xml_text, re.compile(r"<text:p(?=[ \t\r\n\f/>])"), re.compile(r"</text:p>")
     ):
         for segment in re.split(r"(<[^>]+>)", xml_text[oe:cs_]):
             if not segment or segment.startswith("<"):
@@ -2726,15 +2754,15 @@ def _inspect_container_body_layer_a(
                 text = _read_zip_member(zf, info, budget).decode("utf-8", errors="replace")
                 if fmt == "docx":
                     total, hits = _inspect_text_runs(
-                        text, re.compile(r"<w:t\b[^>]*>"), re.compile(r"</w:t>")
+                        text, re.compile(r"<w:t(?=[ \t\r\n\f/>])"), re.compile(r"</w:t>")
                     )
                 elif fmt == "xlsx":
                     total, hits = _inspect_text_runs(
-                        text, re.compile(r"<t\b[^>]*>"), re.compile(r"</t>")
+                        text, re.compile(r"<t(?=[ \t\r\n\f/>])"), re.compile(r"</t>")
                     )
                 elif fmt == "pptx":
                     total, hits = _inspect_text_runs(
-                        text, re.compile(r"<a:t\b[^>]*>"), re.compile(r"</a:t>")
+                        text, re.compile(r"<a:t(?=[ \t\r\n\f/>])"), re.compile(r"</a:t>")
                     )
                 else:  # odt
                     total, hits = _inspect_odt_text(text)
@@ -2952,7 +2980,7 @@ def _scrub_ooxml_zip(
                 text = raw.decode("utf-8", errors="replace")
                 new = text
                 for tag, label in DOCX_SCRUB_FIELDS:
-                    open_re = re.compile(rf"<{tag}\b[^>]*>", re.I)
+                    open_re = re.compile(rf"<{tag}(?=[ \t\r\n\f/>])", re.I)
                     close_re = re.compile(rf"</{tag}>", re.I)
                     out = []
                     last = 0
@@ -3310,10 +3338,10 @@ def inspect_epub(data: bytes) -> tuple[bool, bool, list[str], dict]:
 
 
 # Open/close tag halves for the linear OPF scans in _scrub_epub_opf.
-_OPF_META_OPEN_RE = re.compile(r"<meta\b[^>]*>", re.I)
+_OPF_META_OPEN_RE = re.compile(r"<meta(?=[ \t\r\n\f/>])", re.I)
 _OPF_META_CLOSE_RE = re.compile(r"</meta\s*>", re.I)
 _DC_FIELDS_OPEN_RE = re.compile(
-    r"<(dc:(?:creator|contributor|publisher|description|rights|source))\b[^>]*>",
+    r"<(dc:(?:creator|contributor|publisher|description|rights|source))(?=[ \t\r\n\f/>])",
     re.I,
 )
 _DC_FIELDS_CLOSE_RE = re.compile(
@@ -3356,24 +3384,36 @@ def _scrub_epub_opf(text: str) -> tuple[str, list[str]]:
     for m in re.finditer(_DC_FIELDS_CLOSE_RE, new):
         dc_closes.setdefault(m.group(1), []).append(m)
     ptr: dict[str, int] = {name: 0 for name in dc_closes}
-    for om in re.finditer(_DC_FIELDS_OPEN_RE, new):
-        name = om.group(1)
-        if om.start() < last:
+    pos = 0
+    while dc_closes:
+        om = _DC_FIELDS_OPEN_RE.search(new, pos)
+        if om is None:
+            break
+        start = om.start()
+        open_end = _find_tag_end(new, start)
+        if open_end <= start + 1 or new[open_end - 1] != ">":
+            pos = open_end
             continue
+        if new[open_end - 2 : open_end] == "/>":
+            pos = open_end
+            continue
+        name = om.group(1)
         closes = dc_closes.get(name, ())
         i = ptr.get(name, 0)
-        while i < len(closes) and closes[i].start() < om.end():
+        while i < len(closes) and closes[i].start() < open_end:
             i += 1
         ptr[name] = i
         if i >= len(closes):
+            pos = open_end
             continue  # no same-name close - block never matches (kept)
         cm = closes[i]
-        block = new[om.start() : cm.end()]
+        block = new[start : cm.end()]
         if AI_META_NAME_RE.search(block):
-            out.append(new[last : om.start()])
+            out.append(new[last:start])
             out.append(f"<{name}/>")
             last = cm.end()
             actions.append(f"scrub {name} (AI vendor name)")
+        pos = cm.end()
     if last:
         out.append(new[last:])
         new = "".join(out)
