@@ -1074,11 +1074,10 @@ def _batch_items(
 
 
 def _suspicious_report(report: dict[str, Any]) -> dict[str, Any]:
-    """Break the collapsed `suspicious` boolean into explicit evidence classes.
+    """Break the collapsed suspicious boolean into explicit evidence classes.
 
-    Each class keeps its own evidentiary weight and a plain-language
-    `description`, so a downstream agent can weigh the signals rather than
-    treating one boolean as a unified provenance judgment.
+    Informational Unicode findings remain visible in the report but do not
+    independently make the overall verdict positive.
     """
     detectors = report.get("text_detectors") or []
     synthid_wm = synthid_is_watermarked(report.get("synthid"))
@@ -1089,6 +1088,26 @@ def _suspicious_report(report: dict[str, Any]) -> dict[str, Any]:
     stylometry = report.get("stylometry") or {}
     styl_score = stylometry.get("score") or 0.0
     styl_present = stylometry.get("status") == "ok" and styl_score >= 0.65
+
+    # Text reports use "hits"; container reports use "layer_a_hits".
+    # Both carry per-hit confidence and count.
+    layer_a_hits = report.get("hits") or report.get("layer_a_hits") or []
+
+    actionable_total = 0
+    informational_total = 0
+
+    for hit in layer_a_hits:
+        try:
+            count = max(0, int(hit.get("count", 1) or 0))
+        except (TypeError, ValueError):
+            count = 1
+
+        confidence = hit.get("confidence", "informational")
+
+        if confidence in ("confirmed", "probable"):
+            actionable_total += count
+        elif confidence == "informational":
+            informational_total += count
 
     classes = {
         "provenance": {
@@ -1102,9 +1121,14 @@ def _suspicious_report(report: dict[str, Any]) -> dict[str, Any]:
         },
         "layer_a_unicode": {
             "present": bool(report.get("suspicious_total")),
+            "actionable": actionable_total > 0,
             "strength": "deterministic",
             "description": _SUSPICIOUS_CLASS_DESCRIPTIONS["layer_a_unicode"],
-            "signals": {"suspicious_total": report.get("suspicious_total", 0)},
+            "signals": {
+                "suspicious_total": report.get("suspicious_total", 0),
+                "actionable_total": actionable_total,
+                "informational_total": informational_total,
+            },
         },
         "watermark_detector": {
             "present": detected_wm,
@@ -1127,8 +1151,15 @@ def _suspicious_report(report: dict[str, Any]) -> dict[str, Any]:
         },
     }
 
+    verdict = (
+        classes["provenance"]["present"]
+        or classes["layer_a_unicode"]["actionable"]
+        or classes["watermark_detector"]["present"]
+        or classes["stylometry"]["present"]
+    )
+
     return {
-        "verdict": any(c["present"] for c in classes.values()),
+        "verdict": verdict,
         "description": (
             "Combined across heterogeneous evidence classes. A hint to inspect "
             "further, not a single provenance judgment: a file flagged here is "
@@ -1339,14 +1370,17 @@ def _clean_payload(data: bytes, name: str, options: dict[str, Any]) -> dict[str,
             if remove_pixel not in (None, "ctrlregen", "diffusion"):
                 raise ValueError("remove_pixel must be one of: ctrlregen, diffusion")
             result = clean_av(src, dest, strip_all_metadata=strip_all)
-            # Only run the audio chain on audio-only media. WAV/MP3/FLAC are
+            # Only run the audio chain on audio-only media. WAV/MP3/FLAC/AAC are
             # definitive audio containers (no video stream possible); the
             # MP4-family/OGG audio names (.m4a/.aac/.ogg/.opus) could be a
             # mislabeled video, so only treat those as audio when a stream probe
             # confirms there is no video track (an inconclusive probe is not
             # "no video", to avoid dropping a video track via the -vn re-encode).
-            definitely_audio = is_audio_format(result.get("format", ""))
-            is_audio = definitely_audio or (is_audio_name(name) and media_has_video(src) is False)
+            fmt = result.get("format", "")
+            definitely_audio = is_audio_format(fmt) and fmt != "ogg"
+            is_audio = definitely_audio or (
+                (fmt == "ogg" or is_audio_name(name)) and media_has_video(src) is False
+            )
             if is_audio and options.get("remove_audio_watermark"):
                 # The container-clean dest above is "out" + the input suffix, so an
                 # .m4a input made both paths "out.m4a". ffmpeg refuses to edit a file
