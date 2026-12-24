@@ -656,18 +656,39 @@ def _iter_xml_tag_blocks(text, open_re, close_re):
         closes.append(cm)
     ci = 0
     last_end = 0
-    for om in open_re.finditer(text):
-        if om.start() < last_end:
+    pos = 0
+    while True:
+        om = open_re.search(text, pos)
+        if om is None:
+            return
+        start = om.start()
+        if start < last_end:
+            pos = last_end
             continue
-        if om.group(0).rstrip().endswith(self_closing):
-            continue
-        while ci < len(closes) and closes[ci].start() < om.end():
+        if isinstance(text, str):
+            open_end = _find_tag_end(text, start)
+            if (
+                open_end <= start + 1
+                or text[open_end - 1] != ">"
+                or text[open_end - 2 : open_end] == self_closing
+            ):
+                pos = max(open_end, start + 1)
+                continue
+        else:
+            end_marker = b">"
+            end_idx = text.find(end_marker, start + 1)
+            open_end = len(text) if end_idx == -1 else end_idx + 1
+            if end_idx == -1 or text[open_end - 2 : open_end] == self_closing:
+                pos = max(open_end, start + 1)
+                continue
+        while ci < len(closes) and closes[ci].start() < open_end:
             ci += 1
         if ci >= len(closes):
             return
         cm = closes[ci]
-        yield om.start(), om.end(), cm.start(), cm.end()
+        yield start, open_end, cm.start(), cm.end()
         last_end = cm.end()
+        pos = cm.end()
 
 
 def _drop_tag_blocks(text, open_re, close_re):
