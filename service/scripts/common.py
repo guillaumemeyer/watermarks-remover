@@ -288,6 +288,15 @@ def write_text_output(text: str, path: str | None, *, bom: bool = False) -> None
     safe_write_text(path, text, bom=bom)
 
 
+def _posix_file_modes() -> bool:
+    """Whether to use the POSIX write path (mode bits, replace while open).
+
+    Python 3.13 added ``os.fchmod`` on Windows, but Windows still cannot
+    ``os.replace`` a file that is open, so check the platform too.
+    """
+    return hasattr(os, "fchmod") and os.name != "nt"
+
+
 def _default_file_mode() -> int:
     """0o666 & ~umask — the mode a plain open() would produce."""
     mask = os.umask(0)
@@ -320,7 +329,7 @@ def safe_write_bytes(path: str | Path, data: bytes) -> None:
     source_fd = None
     try:
         with os.fdopen(fd, "wb") as f:
-            if existing_stat is not None and hasattr(os, "fchmod"):
+            if existing_stat is not None and _posix_file_modes():
                 # Keep a metadata-only handle to the original inode so a chmod
                 # racing with os.replace can still be observed after replacement.
                 source_flags = getattr(os, "O_PATH", getattr(os, "O_EVTONLY", os.O_RDONLY))
@@ -336,8 +345,8 @@ def safe_write_bytes(path: str | Path, data: bytes) -> None:
             # umask-default mode for a new file. Apply the mode after writing.
             f.write(data)
             f.flush()
-            # Windows has no fchmod or POSIX mode bits to restore.
-            if hasattr(os, "fchmod"):
+            # Windows has no POSIX mode bits to restore.
+            if _posix_file_modes():
                 mode = existing_mode if existing_mode is not None else _default_file_mode()
                 os.fchmod(f.fileno(), mode)
                 os.fsync(f.fileno())
@@ -377,7 +386,7 @@ def safe_write_bytes(path: str | Path, data: bytes) -> None:
                         os.fsync(f.fileno())
             else:
                 os.fsync(f.fileno())
-        if not hasattr(os, "fchmod"):
+        if not _posix_file_modes():
             os.replace(tmp_name, dest)
     except BaseException:
         with contextlib.suppress(OSError):
