@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -387,7 +388,14 @@ def safe_write_bytes(path: str | Path, data: bytes) -> None:
             else:
                 os.fsync(f.fileno())
         if not _posix_file_modes():
-            os.replace(tmp_name, dest)
+            for attempt in range(5):
+                try:
+                    os.replace(tmp_name, dest)
+                    break
+                except PermissionError as exc:
+                    if getattr(exc, "winerror", None) != 32 or attempt == 4:
+                        raise
+                    time.sleep(0.05 * (attempt + 1))
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp_name)
