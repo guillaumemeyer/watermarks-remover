@@ -142,7 +142,7 @@ def download(book_id: int, cache_dir: Path | None, timeout: float) -> str:
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed https URL
         raw = resp.read().decode("utf-8", errors="replace")
     if cache_dir is not None:
-        cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_dir.mkdir(parents=True, exist_ok=True)  # NOSONAR - user-chosen CLI path
         (cache_dir / f"pg{book_id}.txt").write_text(raw, encoding="utf-8")
     return raw
 
@@ -156,7 +156,7 @@ def build(
     timeout: float,
 ) -> int:
     """Download every book and write excerpts + SOURCES.tsv. Returns files written."""
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)  # NOSONAR - user-chosen CLI path
     rows: list[str] = ["file\tgutenberg_id\ttitle\tauthor\tyear\twords\turl"]
     written = 0
     for book_id, title, author, year in BOOKS:
