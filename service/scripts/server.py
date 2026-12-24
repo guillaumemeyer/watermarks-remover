@@ -1734,13 +1734,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> int:
-    global API_KEY  # noqa: PLW0603 — CLI overrides env
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--host", default=os.environ.get("WATERMARKS_SERVER_HOST", "127.0.0.1"))
     p.add_argument(
         "--port", type=int, default=int(os.environ.get("WATERMARKS_SERVER_PORT", "8765"))
     )
-    p.add_argument("--api-key", default=API_KEY, help="require this bearer token (default: none)")
+    # NOTE: no --api-key flag on purpose — keys on argv are visible in `ps`
+    # and shell history. Set WATERMARKS_SERVER_API_KEY instead.
     p.add_argument(
         "--strategy-config",
         default=os.environ.get("WATERMARKS_CLEAN_STRATEGY_FILE", "config/clean_strategy.json"),
@@ -1749,13 +1749,21 @@ def main() -> int:
         "step is 'tactic@intensity' (e.g. 'paraphrase@0.8,mlm@0.2').",
     )
     p.add_argument("-V", "--version", action="store_true", help="print version and exit")
+    for arg in sys.argv[1:]:
+        opt = arg.split("=", 1)[0]
+        if len(opt) >= 3 and "--api-key".startswith(opt):
+            print(
+                "error: --api-key has been removed to avoid exposing bearer keys; "
+                "set WATERMARKS_SERVER_API_KEY instead",
+                file=sys.stderr,
+            )
+            return 2
     args = p.parse_args()
 
     if args.version:
         print(VERSION)
         return 0
 
-    API_KEY = args.api_key
     global _DEFAULT_STRATEGY  # noqa: PLW0603 — loaded once at startup
     _DEFAULT_STRATEGY = _load_default_strategy(Path(args.strategy_config))
 
