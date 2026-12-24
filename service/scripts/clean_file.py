@@ -67,7 +67,10 @@ def main() -> int:
     p.add_argument(
         "--keep-non-ai-metadata",
         action="store_true",
-        help="Images/audio/video: only drop C2PA/AI-looking segments",
+        help=(
+            "Images/audio/video: only drop C2PA/AI-looking segments; "
+            "containers: keep the document's own core properties (title, revision, status)"
+        ),
     )
     p.add_argument(
         "--as",
@@ -292,6 +295,7 @@ def main() -> int:
             fmt=container_fmt,
             deep_images=args.deep_images,
             clean_attachments=args.clean_attachments,
+            strip_all_metadata=not args.keep_non_ai_metadata,
         )
     except Exception as e:
         eprint(f"error: {e}")
