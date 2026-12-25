@@ -617,21 +617,42 @@ def _iter_tag_blocks(text, open_re, close_re):
 
 
 def _xml_cdata_spans(text):
-    """Return the (start, end) spans of every complete CDATA section."""
+    """Return the (start, end) spans of every CDATA section, skipping comments and PIs."""
+    is_bytes = isinstance(text, (bytes, bytearray))
+    lt = b"<" if is_bytes else "<"
+    cdata_open = b"<![CDATA[" if is_bytes else "<![CDATA["
+    cdata_close = b"]]>" if is_bytes else "]]>"
+    comment_open = b"<!--" if is_bytes else "<!--"
+    comment_close = b"-->" if is_bytes else "-->"
+    pi_open = b"<?" if is_bytes else "<?"
+    pi_close = b"?>" if is_bytes else "?>"
     spans = []
-    marker = b"<![CDATA[" if isinstance(text, (bytes, bytearray)) else "<![CDATA["
-    end_marker = b"]]>" if isinstance(text, (bytes, bytearray)) else "]]>"
     pos = 0
-    while True:
-        start = text.find(marker, pos)
+    n = len(text)
+    while pos < n:
+        start = text.find(lt, pos)
         if start == -1:
             return spans
-        end = text.find(end_marker, start + len(marker))
-        if end == -1:
-            spans.append((start, len(text)))
-            return spans
-        spans.append((start, end + len(end_marker)))
-        pos = end + len(end_marker)
+        if text.startswith(cdata_open, start):
+            end = text.find(cdata_close, start + len(cdata_open))
+            if end == -1:
+                spans.append((start, n))
+                return spans
+            spans.append((start, end + len(cdata_close)))
+            pos = end + len(cdata_close)
+        elif text.startswith(comment_open, start):
+            end = text.find(comment_close, start + len(comment_open))
+            if end == -1:
+                return spans
+            pos = end + len(comment_close)
+        elif text.startswith(pi_open, start):
+            end = text.find(pi_close, start + len(pi_open))
+            if end == -1:
+                return spans
+            pos = end + len(pi_close)
+        else:
+            pos = start + 1
+    return spans
 
 
 def _iter_xml_tag_blocks(text, open_re, close_re):
