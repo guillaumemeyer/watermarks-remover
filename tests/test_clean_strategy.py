@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import sys
 from pathlib import Path
 
@@ -170,6 +171,68 @@ def test_clean_text_requires_layer_b(monkeypatch):
     monkeypatch.setattr(server, "_DEFAULT_STRATEGY", None)
     with pytest.raises(ValueError, match="Layer B rewrite is required"):
         server._clean_payload(b"hello world", "a.txt", {})
+
+
+def test_clean_text_layer_b_false_runs_layer_a_only(monkeypatch):
+    monkeypatch.setattr(server, "_DEFAULT_STRATEGY", None)
+
+    def _unexpected(*_args, **_kwargs):
+        raise AssertionError("Layer B must not run when options.layer_b is false")
+
+    monkeypatch.setattr(server, "_apply_layer_b", _unexpected)
+    out = server._clean_payload(b"Hello\xe2\x80\x8bWorld\xc2\xad!", "a.txt", {"layer_b": False})
+    cleaned = base64.b64decode(out["cleaned"]).decode("utf-8")
+    assert cleaned == "HelloWorld!"
+    assert out["report"]["layer_b"] is None
+    assert "Layer A only" in out["report"]["note"]
+
+
+def test_clean_text_layer_b_false_with_detection_keeps_measurement_wording(monkeypatch):
+    monkeypatch.setattr(server, "_DEFAULT_STRATEGY", None)
+    monkeypatch.setattr(server, "run_text_detectors", lambda text: {"text_only": True})
+
+    def _unexpected(*_args, **_kwargs):
+        raise AssertionError("Layer B must not run when options.layer_b is false")
+
+    monkeypatch.setattr(server, "_apply_layer_b", _unexpected)
+    out = server._clean_payload(b"Hello World!", "a.txt", {"layer_b": False, "detect_after": True})
+    assert out["report"]["layer_b"] is None
+    note = out["report"]["note"]
+    assert "not rewritten" in note
+    assert "the after reading measures the Layer A output" in note
+    assert "neither measured" not in note
+
+
+def test_clean_text_layer_b_false_names_the_stage_each_detection_covers(monkeypatch):
+    monkeypatch.setattr(server, "_DEFAULT_STRATEGY", None)
+    calls: list[str] = []
+
+    def _detect(text: str) -> dict[str, str]:
+        calls.append(text)
+        return {"text_only": True}
+
+    monkeypatch.setattr(server, "run_text_detectors", _detect)
+
+    def _unexpected(*_args, **_kwargs):
+        raise AssertionError("Layer B must not run when options.layer_b is false")
+
+    monkeypatch.setattr(server, "_apply_layer_b", _unexpected)
+    out = server._clean_payload(
+        b"Hello\xe2\x80\x8bWorld!",
+        "a.txt",
+        {"layer_b": False, "detect_before": True, "detect_after": True},
+    )
+    note = out["report"]["note"]
+    assert "the before reading measures the original input" in note
+    assert "the after reading measures the Layer A output" in note
+    # The before reading sees the input, the after reading sees the cleaned text.
+    assert calls[0] == "Hello\u200bWorld!"
+    assert calls[1] == "HelloWorld!"
+
+
+def test_parse_clean_options_rejects_layer_b_false_with_strategy():
+    with pytest.raises(ValueError, match="cannot be combined with 'strategy'"):
+        _parse_clean_options({"layer_b": False, "strategy": "paraphrase@0.8"})
 
 
 # --- server: reject when backend/model unavailable --------------------------

@@ -1,0 +1,84 @@
+name: weekly-checks
+
+# CI (ci.yml) runs on every PR but never builds the Dockerfiles or runs the
+# Claude plugin CLI. This weekly sweep catches a broken Dockerfile pin or
+# plugin manifest before a release tag does.
+#
+# Local-only images (ctrlregen, synthid) are intentionally NOT built here:
+# they clone non-redistributable upstream code and need heavy ML installs.
+
+on:
+  schedule:
+    - cron: "17 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke-and-plugin:
+    name: Fixture smoke + plugin validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Smoke fixtures
+        run: make smoke
+      - name: Optional backend smokes (skip when unconfigured)
+        run: make smoke-synthid smoke-ctrlregen smoke-markllm smoke-markdiffusion
+      - name: Plugin validate (claude CLI)
+        run: |
+          npm install --global --ignore-scripts @anthropic-ai/claude-code@2.1.352
+          node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs"
+          make plugin-validate
+
+  docker-core:
+    name: Core image build + compose config + /health
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build core image
+        run: make docker-core-build
+      - name: Run core image --help
+        run: make docker-core-help
+      - name: Validate compose config
+        run: docker compose --profile harness --profile heavy config -q
+      - name: Wait for core /health
+        run: |
+          set -euo pipefail
+          docker run -d --name wr-core -p 127.0.0.1:8765:8765 watermarks-remover
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8765/health >/dev/null; then
+              echo "wr-core: OK"
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs wr-core || true
+          exit 1
+      - name: Cleanup
+        if: always()
+        run: docker rm -f wr-core || true
+
+  docker-harness:
+    name: Harness image builds + --help
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build markllm image
+        run: make docker-markllm-build
+      - name: Check markllm CLI
+        run: make docker-markllm-help
+      - name: Build markdiffusion image
+        run: make docker-markdiffusion-build
+      - name: Check markdiffusion CLI
+        run: make docker-markdiffusion-help
