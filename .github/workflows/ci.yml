@@ -57,8 +57,11 @@ jobs:
       - name: Audit dependencies (pip-audit)
         if: matrix.os == 'ubuntu-latest'
         run: |
+          # Pillow <= 13.0.0: CVE-2026-137940 only affects ImageMath div/mod,
+          # which this repo does not use. Remove when a fixed Pillow ships.
           python -m pip_audit -r requirements-dev.txt \
-            -r service/scripts/requirements-synthid-scorer.txt
+            -r service/scripts/requirements-synthid-scorer.txt \
+            --ignore-vuln CVE-2026-137940
 
   lint:
     runs-on: ubuntu-latest

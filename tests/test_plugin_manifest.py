@@ -141,6 +141,12 @@ def test_hook_mode_is_configurable_and_defaults_to_the_reporting_mode(plugin):
     assert set(hook_written_file.MODES) == {"check", "clean"}
 
 
+def test_hook_exclude_is_configurable_without_a_default_pattern(plugin):
+    option = plugin["userConfig"]["hook_exclude"]
+    assert option["type"] == "string"
+    assert option["default"] == ""
+
+
 def test_hook_command_never_substitutes_an_unset_plugin_option(hooks):
     # Regression: Claude Code 2.1.235 refuses to run a hook whose command
     # references ${user_config.KEY} before the user has set that option in
