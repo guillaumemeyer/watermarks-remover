@@ -915,6 +915,96 @@ def test_docx_strip_all_metadata_ignores_cdata_and_empty_elements():
     assert any("docProps/core.xml field cp:contentStatus" in a for a in actions)
 
 
+def test_docx_clean_ignores_opening_tag_inside_cdata():
+    """A literal opening tag inside CDATA must not pair with a later closing tag."""
+    import xml.etree.ElementTree as ET
+
+    buf = io.BytesIO()
+    core = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
+        "  <dc:title><![CDATA[How <dc:creator> works]]></dc:title>\n"
+        "  <dc:creator>Claude</dc:creator>\n"
+        "</cp:coreProperties>"
+    )
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "[Content_Types].xml",
+            """<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+</Types>""",
+        )
+        zf.writestr(
+            "word/document.xml",
+            '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body></w:document>",
+        )
+        zf.writestr("docProps/core.xml", core)
+
+    cleaned, actions = clean_docx(buf.getvalue())
+
+    with zipfile.ZipFile(io.BytesIO(cleaned)) as zf:
+        result = zf.read("docProps/core.xml").decode()
+
+    root = ET.fromstring(result)  # noqa: S314
+    ns = {"dc": "http://purl.org/dc/elements/1.1/"}
+    assert root.findtext("dc:title", namespaces=ns) == "How <dc:creator> works"
+    assert (root.findtext("dc:creator", namespaces=ns) or "") == ""
+    assert any("docProps/core.xml field dc:creator" in a for a in actions)
+
+
+def test_docx_clean_ignores_cdata_delimiters_in_comments_and_pis():
+    """CDATA delimiters and literal tags inside XML comments or PIs must not corrupt scrubbing."""
+    import xml.etree.ElementTree as ET
+
+    buf = io.BytesIO()
+    core = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
+        "  <!-- <![CDATA[ <dc:creator> -->\n"
+        "  <dc:creator>Claude<!-- <![CDATA[ </dc:creator> ]]> --></dc:creator>\n"
+        "  <?note <![CDATA[ <cp:lastModifiedBy> ?>\n"
+        "  <cp:lastModifiedBy>ChatGPT<?note <![CDATA[ </cp:lastModifiedBy> ]]> ?></cp:lastModifiedBy>\n"
+        "</cp:coreProperties>"
+    )
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "[Content_Types].xml",
+            """<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+</Types>""",
+        )
+        zf.writestr(
+            "word/document.xml",
+            '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body></w:document>",
+        )
+        zf.writestr("docProps/core.xml", core)
+
+    cleaned, actions = clean_docx(buf.getvalue())
+
+    with zipfile.ZipFile(io.BytesIO(cleaned)) as zf:
+        result = zf.read("docProps/core.xml").decode()
+
+    root = ET.fromstring(result)  # noqa: S314
+    ns = {
+        "cp": "http://schemas.openxmlformats.org/package/2006/metadata/core-properties",
+        "dc": "http://purl.org/dc/elements/1.1/",
+    }
+    assert (root.findtext("dc:creator", namespaces=ns) or "") == ""
+    assert (root.findtext("cp:lastModifiedBy", namespaces=ns) or "") == ""
+    assert any("docProps/core.xml field dc:creator" in a for a in actions)
+    assert any("docProps/core.xml field cp:lastModifiedBy" in a for a in actions)
+
+
 def test_docx_default_clean_keeps_core_properties():
     data = _make_docx_with_core_properties()
     cleaned, _ = clean_docx(data)
