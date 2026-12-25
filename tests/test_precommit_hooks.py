@@ -434,7 +434,7 @@ def _make_symlink(dest: Path, target: Path) -> None:
 
 
 def test_clean_staged_symlinked_path_exits_partial_end_to_end(tmp_path, monkeypatch, capsys):
-    """End-to-end symlink write refusal leaves backup and exits EXIT_PARTIAL (3)."""
+    """End-to-end symlink write refusal leaves no backup and exits EXIT_PARTIAL (3)."""
     # No mocking: common.py refuses to write through a symlink, clean_file.py
     # does not handle that OSError, and the hook used to swallow it as a skip.
     target = tmp_path / "real" / "target.txt"
@@ -450,10 +450,9 @@ def test_clean_staged_symlinked_path_exits_partial_end_to_end(tmp_path, monkeypa
     err = capsys.readouterr().err
     assert "could not be cleaned" in err
     assert "refusing to write through symlink" in err
-    # clean_file.py backs up before it writes, so a failed run leaves a sidecar.
-    # The report names it rather than deleting a file this wrapper did not make.
-    assert (tmp_path / "link.txt.bak").exists()
-    assert "backup left behind" in err
+    # clean_file.py now rejects the symlink before creating a backup sidecar.
+    assert not (tmp_path / "link.txt.bak").exists()
+    assert "backup left behind" not in err
 
 
 def test_pre_commit_hooks_manifest_defines_both_hooks():
