@@ -655,6 +655,7 @@ def _iter_xml_tag_blocks(text, open_re, close_re):
             continue
         closes.append(cm)
     ci = 0
+    open_span_index = 0
     last_end = 0
     pos = 0
     while True:
@@ -664,6 +665,11 @@ def _iter_xml_tag_blocks(text, open_re, close_re):
         start = om.start()
         if start < last_end:
             pos = last_end
+            continue
+        while open_span_index < len(cdata_spans) and cdata_spans[open_span_index][1] <= start:
+            open_span_index += 1
+        if open_span_index < len(cdata_spans) and cdata_spans[open_span_index][0] <= start:
+            pos = cdata_spans[open_span_index][1]
             continue
         if isinstance(text, str):
             open_end = _find_tag_end(text, start)
