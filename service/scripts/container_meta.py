@@ -616,8 +616,8 @@ def _iter_tag_blocks(text, open_re, close_re):
         pos = cm.end()
 
 
-def _xml_cdata_spans(text):
-    """Return the (start, end) spans of every CDATA section, skipping comments and PIs."""
+def _xml_ignored_spans(text):
+    """Return (start, end) spans for XML CDATA sections, comments, and PIs."""
     is_bytes = isinstance(text, (bytes, bytearray))
     lt = b"<" if is_bytes else "<"
     cdata_open = b"<![CDATA[" if is_bytes else "<![CDATA["
@@ -643,12 +643,16 @@ def _xml_cdata_spans(text):
         elif text.startswith(comment_open, start):
             end = text.find(comment_close, start + len(comment_open))
             if end == -1:
+                spans.append((start, n))
                 return spans
+            spans.append((start, end + len(comment_close)))
             pos = end + len(comment_close)
         elif text.startswith(pi_open, start):
             end = text.find(pi_close, start + len(pi_open))
             if end == -1:
+                spans.append((start, n))
                 return spans
+            spans.append((start, end + len(pi_close)))
             pos = end + len(pi_close)
         else:
             pos = start + 1
@@ -656,23 +660,22 @@ def _xml_cdata_spans(text):
 
 
 def _iter_xml_tag_blocks(text, open_re, close_re):
-    """Yield XML block spans while ignoring empty elements and CDATA text.
+    """Yield XML block spans while ignoring empty elements, CDATA, comments, and PIs.
 
     The markup-shaped :func:`_iter_tag_blocks` helper pairs the first closing
     tag after any opening tag. That corrupts XML property parts with a
-    self-closing element or a literal closing-tag string inside CDATA: the
-    empty element would swallow the following siblings, and a CDATA `</name>`
-    would end the block early (#420).
+    self-closing element or a literal tag string inside CDATA, comments, or
+    processing instructions (#420).
     """
     self_closing = b"/>" if isinstance(text, (bytes, bytearray)) else "/>"
-    cdata_spans = _xml_cdata_spans(text)
+    ignored_spans = _xml_ignored_spans(text)
     closes = []
     span_index = 0
     for cm in close_re.finditer(text):
         start = cm.start()
-        while span_index < len(cdata_spans) and cdata_spans[span_index][1] <= start:
+        while span_index < len(ignored_spans) and ignored_spans[span_index][1] <= start:
             span_index += 1
-        if span_index < len(cdata_spans) and cdata_spans[span_index][0] <= start:
+        if span_index < len(ignored_spans) and ignored_spans[span_index][0] <= start:
             continue
         closes.append(cm)
     ci = 0
@@ -687,10 +690,10 @@ def _iter_xml_tag_blocks(text, open_re, close_re):
         if start < last_end:
             pos = last_end
             continue
-        while open_span_index < len(cdata_spans) and cdata_spans[open_span_index][1] <= start:
+        while open_span_index < len(ignored_spans) and ignored_spans[open_span_index][1] <= start:
             open_span_index += 1
-        if open_span_index < len(cdata_spans) and cdata_spans[open_span_index][0] <= start:
-            pos = cdata_spans[open_span_index][1]
+        if open_span_index < len(ignored_spans) and ignored_spans[open_span_index][0] <= start:
+            pos = ignored_spans[open_span_index][1]
             continue
         if isinstance(text, str):
             open_end = _find_tag_end(text, start)

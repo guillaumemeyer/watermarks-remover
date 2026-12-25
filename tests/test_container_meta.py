@@ -958,7 +958,7 @@ def test_docx_clean_ignores_opening_tag_inside_cdata():
 
 
 def test_docx_clean_ignores_cdata_delimiters_in_comments_and_pis():
-    """CDATA delimiters inside XML comments or PIs must not mask real tags."""
+    """CDATA delimiters and literal tags inside XML comments or PIs must not corrupt scrubbing."""
     import xml.etree.ElementTree as ET
 
     buf = io.BytesIO()
@@ -966,10 +966,10 @@ def test_docx_clean_ignores_cdata_delimiters_in_comments_and_pis():
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
         'xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
-        "  <!-- <![CDATA[ -->\n"
-        "  <dc:creator>Claude<!-- ]]> --></dc:creator>\n"
-        "  <?note <![CDATA[ ?>\n"
-        "  <cp:lastModifiedBy>ChatGPT</cp:lastModifiedBy>\n"
+        "  <!-- <![CDATA[ <dc:creator> -->\n"
+        "  <dc:creator>Claude<!-- <![CDATA[ </dc:creator> ]]> --></dc:creator>\n"
+        "  <?note <![CDATA[ <cp:lastModifiedBy> ?>\n"
+        "  <cp:lastModifiedBy>ChatGPT<?note <![CDATA[ </cp:lastModifiedBy> ]]> ?></cp:lastModifiedBy>\n"
         "</cp:coreProperties>"
     )
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
