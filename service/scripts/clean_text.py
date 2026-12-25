@@ -14,7 +14,7 @@ from common import (
     backup_path,
     cleaned_path,
     eprint,
-    read_text_input,
+    read_text_input_with_bom,
     write_text_output,
 )
 from text_unicode import clean_text
@@ -55,11 +55,20 @@ def main() -> int:
     p.add_argument(
         "--in-place",
         action="store_true",
-        help="Overwrite input file (creates .bak backup)",
+        help="Overwrite input file (creates .bak backup unless --no-backup is set)",
+    )
+    p.add_argument(
+        "--no-backup",
+        action="store_true",
+        help="In-place: do not write a .bak copy before modifying the file",
     )
     args = p.parse_args()
 
-    text = read_text_input(args.path, allow_binary=args.force_text)
+    if args.no_backup and not args.in_place:
+        eprint("refusing --no-backup without --in-place")
+        return 2
+
+    text, has_bom = read_text_input_with_bom(args.path, allow_binary=args.force_text)
     cleaned, stats = clean_text(
         text,
         nfkc=args.nfkc,
@@ -75,14 +84,17 @@ def main() -> int:
             eprint("--in-place requires a file path")
             return 2
         src = Path(args.path)
-        bak, created = backup_path(src)
-        if not created:
-            eprint(f"backup {bak} already exists from an earlier run; keeping the original backup")
+        if not args.no_backup:
+            bak, created = backup_path(src)
+            if not created:
+                eprint(
+                    f"backup {bak} already exists from an earlier run; keeping the original backup"
+                )
         out = str(src)
     elif out is None and args.path not in (None, "-"):
         out = str(cleaned_path(Path(args.path)))
 
-    write_text_output(cleaned, out)
+    write_text_output(cleaned, out, bom=has_bom)
 
     if args.stats:
         eprint(json.dumps(stats, indent=2, ensure_ascii=False))
