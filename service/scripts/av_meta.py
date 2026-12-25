@@ -333,23 +333,32 @@ def _strip_id3v2(data: bytes, *, strip_all_metadata: bool) -> tuple[bytes, list[
     if strip_all_metadata:
         return rest, [f"drop ID3v2.{major} tag ({total} bytes)"]
 
+    frames_end = 10 + _id3v2_size(data, 6)
+    pos = _id3v2_frames_start(data, frames_end, major)
+    if pos is None:
+        return data, ["no ID3v2 frames removed (invalid ID3v2 extended header)"]
+
     kept = bytearray()
     actions: list[str] = []
     for frame_id, payload in frames:
+        frame_end = pos + 10 + len(payload)
         hits = _contains_any(payload, AI_META_HINTS)
         if hits:
             label = frame_id.decode("latin-1", errors="replace")
             actions.append(f"drop ID3v2 frame {label}: {', '.join(hits[:8])}")
-            continue
-        size_bytes = (
-            _id3v2_size_bytes(len(payload)) if major == 4 else struct.pack(">I", len(payload))
-        )
-        kept.extend(frame_id + size_bytes + b"\x00\x00" + payload)
+        else:
+            kept.extend(data[pos:frame_end])
+        pos = frame_end
 
     if not actions:
         return data, ["no ID3v2 frames removed (already clean or none matched)"]
 
-    header = bytes([ord("I"), ord("D"), ord("3"), major, 0, 0]) + _id3v2_size_bytes(len(kept))
+    if not kept:
+        return rest, actions
+
+    if data[5] & 0x80 and kept[-1:] == b"\xff":
+        kept.append(0x00)
+    header = data[:5] + bytes([data[5] & ~0x50]) + _id3v2_size_bytes(len(kept))
     return header + bytes(kept) + rest, actions
 
 
