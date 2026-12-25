@@ -356,6 +356,8 @@ def _strip_id3v2(data: bytes, *, strip_all_metadata: bool) -> tuple[bytes, list[
     if not kept:
         return rest, actions
 
+    if data[5] & 0x80 and kept[-1:] == b"\xff":
+        kept.append(0x00)
     header = data[:5] + bytes([data[5] & ~0x50]) + _id3v2_size_bytes(len(kept))
     return header + bytes(kept) + rest, actions
 
