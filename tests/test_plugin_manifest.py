@@ -92,7 +92,7 @@ def test_plugin_ships_every_skill_in_the_repository(plugin, marketplace):
 
     shipped = {path.parent.name for path in (plugin_root / "skills").glob("*/SKILL.md")}
 
-    assert shipped == {"remove-ai-marks", "clean-user-facing-text"}
+    assert shipped == {"remove-ai-marks", "clean-user-facing-text", "humanize-and-clean"}
 
 
 def test_plugin_name_does_not_collide_with_a_bundled_skill_name(plugin):
