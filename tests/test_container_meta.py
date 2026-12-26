@@ -393,11 +393,7 @@ def test_html_script_slash_outside_quotes_terminates_and_detects_jsonld():
         '<script / type="application/ld+json">',
         "<script type=application/ld+json>",
     ):
-        ai = (
-            f"{open_tag}"
-            '{"@type":"Image","digitalSourceType":"trainedAlgorithmicMedia"}'
-            "</script>"
-        )
+        ai = f'{open_tag}{{"@type":"Image","digitalSourceType":"trainedAlgorithmicMedia"}}</script>'
         _has_c2pa, has_ai, findings, _ = inspect_html(ai)
         assert has_ai is True, open_tag
         assert any("json-ld provenance-like block" in f for f in findings), open_tag
