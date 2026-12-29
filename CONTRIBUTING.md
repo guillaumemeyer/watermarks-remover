@@ -42,6 +42,7 @@ issue.
 | `tests/` | Pytest suite and fixtures |
 | `.github/workflows/ci.yml` | CI job `test` |
 | `.github/workflows/release-images.yml` | GHCR image publishing on `v*` tags |
+| `.github/workflows/weekly-checks.yml` | Weekly scheduled checks (image builds, plugin validate, compose config, core `/health`) |
 
 ## Layers (what to change where)
 
