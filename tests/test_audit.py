@@ -217,20 +217,25 @@ def test_parse_sitemap_rejects_dtd_and_entity_bomb():
         parse_sitemap(b"<!DOCTYPE sitemapindex><sitemapindex></sitemapindex>")
 
 
-def test_parse_sitemap_rejects_oversized_gzip(monkeypatch):
-    monkeypatch.setattr(
-        audit_website,
-        "MAX_SITEMAP_DECOMPRESSED_BYTES",
-        128,
+def test_parse_sitemap_gzip_size_boundary(monkeypatch):
+    payload = b"<urlset><url><loc>https://x.test/a</loc></url></urlset>"
+    monkeypatch.setattr(audit_website, "MAX_SITEMAP_DECOMPRESSED_BYTES", len(payload))
+
+    assert parse_sitemap(gzip.compress(payload)) == ("urlset", ["https://x.test/a"])
+    with pytest.raises(ValueError, match="decompressed size exceeds cap"):
+        parse_sitemap(gzip.compress(payload + b" "))
+
+
+def test_parse_sitemap_large_gzip_preserves_url_order():
+    payload = (
+        b"<urlset><url><loc>https://x.test/z</loc></url>"
+        + b" " * (256 << 10)
+        + b"<url><loc>https://x.test/a</loc></url></urlset>"
     )
-
-    payload = b"<urlset>" + (b" " * 256) + b"</urlset>"
-
-    with pytest.raises(
-        ValueError,
-        match="decompressed size exceeds cap",
-    ):
-        audit_website.parse_sitemap(gzip.compress(payload))
+    assert parse_sitemap(gzip.compress(payload)) == (
+        "urlset",
+        ["https://x.test/z", "https://x.test/a"],
+    )
 
 
 def test_validate_public_url_rejects_private_literal():
