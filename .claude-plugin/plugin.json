@@ -2,8 +2,8 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "watermarks-remover",
   "displayName": "Watermarks Remover",
-  "version": "0.7.0",
-  "description": "Remove multi-vendor AI provenance marks: invisible Unicode (Layer A), statistical text watermarks via rewrite (Layer B), and C2PA/EXIF/XMP/container metadata on images, documents, and media. Ships the remove-ai-marks skill (thin client over the repo's HTTP service) and the self-contained clean-user-facing-text skill.",
+  "version": "0.8.0",
+  "description": "Inspect and clean AI-related Unicode and file metadata, and refine authorized prose while preserving meaning and voice. Ships remove-ai-marks, clean-user-facing-text, and humanize-and-clean; does not promise detector evasion or proof of human authorship.",
   "author": {
     "name": "watermarks-remover contributors",
     "url": "https://github.com/guillaumemeyer/watermarks-remover"

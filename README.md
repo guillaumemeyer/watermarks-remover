@@ -51,8 +51,10 @@ python3 install_skill.py --skill remove-ai-marks --target claude-code
 | Cowork, claude.ai, cloud sessions, routines | `--target cowork` | `dist/<skill>.zip` to upload under **Customize → Skills** |
 | Cursor | `--target cursor` (default) | `~/.cursor/skills/<skill>` |
 
-Shipped skills: `remove-ai-marks` (full, service-backed) and
-`clean-user-facing-text` (text only, self-contained). `--list` prints them.
+Shipped skills: `remove-ai-marks` (service-backed file inspection and metadata-cleaning client),
+`clean-user-facing-text` (self-contained prose and Unicode cleanup), and
+`humanize-and-clean` (voice-preserving editorial and provenance-hygiene workflow).
+`--list` prints them.
 Existing installations are preserved unless you pass `--force`; replacement is
 staged first and the previous install is kept as a uniquely named backup.
 `--link` symlinks this checkout instead of copying, so edits are picked up
@@ -75,6 +77,7 @@ project:
 ```bash
 python3 install_skill.py --skill remove-ai-marks --target codex
 python3 install_skill.py --skill clean-user-facing-text --target codex
+python3 install_skill.py --skill humanize-and-clean --target codex
 python3 install_skill.py --skill remove-ai-marks --target codex-project --project-dir /path/to/project
 ```
 
@@ -171,7 +174,7 @@ which is model-instruction-based and therefore best-effort.
 ### Claude Code plugin (marketplace)
 
 The repository is also a Claude Code **plugin** and a single-plugin
-**marketplace** (`.claude-plugin/`), so both skills install and update in two
+**marketplace** (`.claude-plugin/`), so all three skills install and update in two
 commands, no clone or script required:
 
 ```
@@ -179,8 +182,9 @@ commands, no clone or script required:
 /plugin install watermarks-remover@watermarks-remover
 ```
 
-The skills then load namespaced: `/watermarks-remover:remove-ai-marks` and
-`/watermarks-remover:clean-user-facing-text` (the bare `/remove-ai-marks` also
+The skills then load namespaced: `/watermarks-remover:remove-ai-marks`,
+`/watermarks-remover:clean-user-facing-text`, and
+`/watermarks-remover:humanize-and-clean` (the bare `/remove-ai-marks` also
 works when nothing else claims the name). `/plugin marketplace update
 watermarks-remover` pulls later versions. The same works from the CLI with
 `claude plugin marketplace add …` / `claude plugin install …`, and from a local
@@ -235,6 +239,7 @@ ships its own scripts:
 
 ```bash
 python3 install_skill.py --skill clean-user-facing-text --target cowork
+python3 install_skill.py --skill humanize-and-clean --target cowork
 ```
 
 ### Grok
@@ -259,6 +264,7 @@ its own vendored Layer A scripts instead of calling the service.
 ```bash
 python3 install_skill.py --skill clean-user-facing-text --target claude-code
 python3 install_skill.py --skill clean-user-facing-text --target cursor
+python3 install_skill.py --skill humanize-and-clean --target cursor
 ```
 
 Skill invocation is model-selected. Projects that explicitly adopt this

@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 import install_skill
 
-SKILLS = ("clean-user-facing-text", "remove-ai-marks")
+SKILLS = ("clean-user-facing-text", "humanize-and-clean", "remove-ai-marks")
 
 
 def _run(home: Path, *args: str, check: bool = True, extra_env: dict[str, str] | None = None):
@@ -271,6 +271,22 @@ def test_cowork_bundle_has_one_top_level_directory_named_after_the_skill(tmp_pat
     assert {name.split("/")[0] for name in names} == {skill}
     assert f"{skill}/SKILL.md" in names
     assert not [name for name in names if "__pycache__" in name or name.endswith(".pyc")]
+
+
+def test_humanize_and_clean_cowork_bundle_includes_all_reference_docs(tmp_path):
+    bundle = tmp_path / "humanize-and-clean.zip"
+
+    _run(tmp_path, "--skill", "humanize-and-clean", "--target", "cowork", "-o", str(bundle))
+
+    expected = {
+        "humanize-and-clean/SKILL.md",
+        "humanize-and-clean/references/humanisation-principles.md",
+        "humanize-and-clean/references/provenance-limitations.md",
+        "humanize-and-clean/references/workflow-examples.md",
+    }
+
+    with zipfile.ZipFile(bundle) as archive:
+        assert expected <= set(archive.namelist())
 
 
 def test_cowork_bundle_default_path_is_dist(tmp_path):
