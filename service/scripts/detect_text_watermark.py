@@ -519,6 +519,7 @@ def _serve_socket_server(
                 line = raw.strip()
                 if not line:
                     continue
+                req: Any = None
                 try:
                     req = json.loads(line)
                     if not isinstance(req, dict):

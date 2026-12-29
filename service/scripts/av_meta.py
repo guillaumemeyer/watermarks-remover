@@ -41,13 +41,13 @@ from image_meta import (
     strip_isobmff,
 )
 
-AV_EXTS = {".mp4", ".mov", ".m4a", ".m4v", ".wav", ".mp3", ".flac"}
+AV_EXTS = {".mp4", ".mov", ".m4a", ".m4v", ".wav", ".mp3", ".flac", ".ogg", ".opus", ".aac"}
 
 
 @dataclass
 class AVInspectReport:
     path: str
-    format: str  # mp4 | wav | mp3 | flac | unknown
+    format: str  # mp4 | wav | mp3 | flac | ogg | aac | unknown
     has_c2pa: bool
     has_ai_metadata: bool
     findings: list[str] = field(default_factory=list)
@@ -66,7 +66,7 @@ class AVInspectReport:
 
 
 def detect_av_format(data: bytes) -> str:
-    """Sniff MP4/MOV/M4A/M4V (ISOBMFF), WAV, MP3, or FLAC from magic bytes."""
+    """Sniff MP4/MOV/M4A/M4V (ISOBMFF), WAV, MP3, FLAC, OGG, or AAC from magic bytes."""
     if len(data) >= 12 and data[4:8] == b"ftyp":
         return "mp4"
     if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WAVE":
@@ -78,8 +78,12 @@ def detect_av_format(data: bytes) -> str:
         if parsed is not None and data[parsed[0] : parsed[0] + 4] == b"fLaC":
             return "flac"
         return "mp3"
+    if len(data) >= 2 and data[:2] in (b"\xff\xf0", b"\xff\xf1", b"\xff\xf8", b"\xff\xf9"):
+        return "aac"
     if len(data) >= 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0:
         return "mp3"  # MPEG frame sync with no ID3v2 header (rare but valid)
+    if len(data) >= 4 and data[:4] == b"OggS":
+        return "ogg"
     return "unknown"
 
 
@@ -329,23 +333,32 @@ def _strip_id3v2(data: bytes, *, strip_all_metadata: bool) -> tuple[bytes, list[
     if strip_all_metadata:
         return rest, [f"drop ID3v2.{major} tag ({total} bytes)"]
 
+    frames_end = 10 + _id3v2_size(data, 6)
+    pos = _id3v2_frames_start(data, frames_end, major)
+    if pos is None:
+        return data, ["no ID3v2 frames removed (invalid ID3v2 extended header)"]
+
     kept = bytearray()
     actions: list[str] = []
     for frame_id, payload in frames:
+        frame_end = pos + 10 + len(payload)
         hits = _contains_any(payload, AI_META_HINTS)
         if hits:
             label = frame_id.decode("latin-1", errors="replace")
             actions.append(f"drop ID3v2 frame {label}: {', '.join(hits[:8])}")
-            continue
-        size_bytes = (
-            _id3v2_size_bytes(len(payload)) if major == 4 else struct.pack(">I", len(payload))
-        )
-        kept.extend(frame_id + size_bytes + b"\x00\x00" + payload)
+        else:
+            kept.extend(data[pos:frame_end])
+        pos = frame_end
 
     if not actions:
         return data, ["no ID3v2 frames removed (already clean or none matched)"]
 
-    header = bytes([ord("I"), ord("D"), ord("3"), major, 0, 0]) + _id3v2_size_bytes(len(kept))
+    if not kept:
+        return rest, actions
+
+    if data[5] & 0x80 and kept[-1:] == b"\xff":
+        kept.append(0x00)
+    header = data[:5] + bytes([data[5] & ~0x50]) + _id3v2_size_bytes(len(kept))
     return header + bytes(kept) + rest, actions
 
 
@@ -542,6 +555,8 @@ def clean_av(path: Path, dest: Path, *, strip_all_metadata: bool = True) -> dict
         cleaned, actions = _strip_id3v2(data, strip_all_metadata=strip_all_metadata)
     elif fmt == "flac":
         cleaned, actions = _strip_flac(data, strip_all_metadata=strip_all_metadata)
+    elif fmt in ("ogg", "aac"):
+        cleaned, actions = data, []
     else:
         raise ValueError(f"unsupported audio/video format for cleaning: {fmt}")
 
