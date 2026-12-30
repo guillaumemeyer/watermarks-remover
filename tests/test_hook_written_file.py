@@ -266,7 +266,7 @@ def test_clean_strips_marks_in_place_and_tells_the_model_the_file_moved(marked_f
     assert result.returncode == EXIT_QUIET
     payload = json.loads(result.stdout)
     assert "cleaned" in payload["systemMessage"]
-    assert "re-read it" in payload["additionalContext"]
+    assert "re-read it" in payload["hookSpecificOutput"]["additionalContext"]
 
     cleaned = marked_file.read_text(encoding="utf-8")
     assert "​" not in cleaned and "­" not in cleaned
