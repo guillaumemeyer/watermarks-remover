@@ -175,13 +175,11 @@ def is_excluded(path: Path, patterns: list[str], cwd: Path | None = None) -> boo
 
 def _emit(system_message: str, additional_context: str | None = None) -> None:
     """Print the PostToolUse JSON the harness reads from stdout."""
-    output: dict[str, object] = {
-        "systemMessage": system_message,
-        "hookSpecificOutput": {"hookEventName": "PostToolUse"},
-    }
+    specific = {"hookEventName": "PostToolUse"}
     if additional_context:
-        output["additionalContext"] = additional_context
-    print(json.dumps(output))
+        # Claude Code reads additionalContext only from inside hookSpecificOutput.
+        specific["additionalContext"] = additional_context
+    print(json.dumps({"systemMessage": system_message, "hookSpecificOutput": specific}))
 
 
 def run_check(path: Path) -> int:
