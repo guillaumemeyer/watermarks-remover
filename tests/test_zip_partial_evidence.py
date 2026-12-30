@@ -109,3 +109,21 @@ def test_intact_docx_finds_markers_without_partial_note():
     assert has_c2pa is True
     assert any("docProps/core.xml" in f for f in findings)
     assert not any("partial read" in f.lower() for f in findings)
+
+
+def test_unreadable_body_part_is_reported(tmp_path):
+    # inspect_docx never reads word/document.xml, so only the Layer A body scan
+    # sees this failure. Without a finding the report looks like a clean file.
+    path = tmp_path / "report.docx"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("word/document.xml", "<w:t>body</w:t>")
+    # Stored member: changing one byte breaks its CRC and nothing else.
+    path.write_bytes(buf.getvalue().replace(b"<w:t>body", b"<w:t>bodX"))
+
+    report = container_meta.inspect_container(path)
+
+    assert report.findings == [
+        "word/document.xml is unreadable (BadZipFile); body text not fully inspected"
+    ]
