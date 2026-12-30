@@ -2879,9 +2879,11 @@ def _inspect_container_body_layer_a(
 
     Scans the same body parts the cleaner touches (``word``/``xl``/``ppt`` XML
     parts, or ``content.xml`` for ODT), so /inspect predicts /clean rather than
-    contradicting it (#312).
+    contradicting it (#312). A part that cannot be read ends the scan with an
+    ``error`` entry, so the caller can say the body was not checked.
     """
     out: list[tuple[str, dict]] = []
+    part_name: str | None = None
     if budget is None:
         budget = [0]
     try:
@@ -2889,6 +2891,7 @@ def _inspect_container_body_layer_a(
             for info in zf.infolist():
                 if not _layer_a_body_part(info.filename, fmt):
                     continue
+                part_name = info.filename
                 text = _read_zip_member(zf, info, budget).decode("utf-8", errors="replace")
                 if fmt == "docx":
                     total, hits = _inspect_text_runs(
@@ -2906,8 +2909,12 @@ def _inspect_container_body_layer_a(
                     total, hits = _inspect_odt_text(text)
                 if total:
                     out.append((info.filename, {"suspicious_total": total, "hits": hits}))
-    except _ZIP_PARSE_ERRORS:
-        pass
+    except _ZIP_PARSE_ERRORS as exc:
+        # An archive that does not open (part_name is None) is already reported by
+        # the format inspector, and so is any unreadable ODT member.
+        if part_name is not None and fmt != "odt":
+            error = exc.__class__.__name__
+            out.append((part_name, {"suspicious_total": 0, "hits": [], "error": error}))
     return out
 
 
@@ -4992,6 +4999,10 @@ def inspect_container(
             pass
     elif fmt in ("docx", "xlsx", "pptx", "odt"):
         for part_name, ta in _inspect_container_body_layer_a(data, fmt, zip_budget):
+            if "error" in ta:
+                findings.append(
+                    f"{part_name} is unreadable ({ta['error']}); body text not fully inspected"
+                )
             layer_a_total += ta["suspicious_total"]
             for h in ta["hits"]:
                 layer_a_hits.append(h)
