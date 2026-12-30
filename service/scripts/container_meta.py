@@ -3354,11 +3354,13 @@ def clean_odt(
                 raw = text.encode("utf-8")
             else:
                 c2, ai, _ = _blob_hits(raw)
-                if (c2 or ai) and name not in (
-                    "content.xml",
-                    "styles.xml",
-                    "mimetype",
-                    "META-INF/manifest.xml",
+                # Charts, formulas and nested documents live in "Object N/" with
+                # their own content.xml and styles.xml: body, like the root ones.
+                body_part = name.rsplit("/", 1)[-1] in ("content.xml", "styles.xml")
+                if (
+                    (c2 or ai)
+                    and not body_part
+                    and name not in ("mimetype", "META-INF/manifest.xml")
                 ):
                     actions.append(f"drop part {name} (AI/C2PA markers)")
                     dropped.add(name)

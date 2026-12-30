@@ -1201,6 +1201,26 @@ def test_odt_dropped_part_removes_manifest_entry():
         assert 'full-path="/"' in manifest
 
 
+def test_odt_keeps_embedded_object_that_names_a_vendor():
+    """A chart titled "OpenAI revenue" is document content, not provenance."""
+    chart = b"<office:chart><text:p>OpenAI revenue</text:p></office:chart>"
+    entry = '<manifest:file-entry manifest:media-type="text/xml" manifest:full-path="{}"/>'
+    data = _make_odt_with_manifest(
+        [entry.format("Object 1/content.xml"), entry.format("Object 1/meta.xml")],
+        extra_parts={
+            "Object 1/content.xml": chart,
+            "Object 1/meta.xml": b"<meta:generator>Anthropic Claude</meta:generator>",
+        },
+    )
+    cleaned, _ = clean_odt(data)
+    with zipfile.ZipFile(io.BytesIO(cleaned)) as zf:
+        assert zf.read("Object 1/content.xml") == chart
+        assert "Object 1/meta.xml" not in zf.namelist()
+        manifest = zf.read("META-INF/manifest.xml").decode()
+    assert "Object 1/content.xml" in manifest
+    assert "Object 1/meta.xml" not in manifest
+
+
 def test_odt_manifest_rewrite_is_attribute_order_independent():
     """The dropped entry has full-path before media-type; matching must not
     depend on attribute order."""
