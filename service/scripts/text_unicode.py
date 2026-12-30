@@ -573,9 +573,9 @@ def _char_label(ch: str) -> str:
     return f"U+{cp:04X} {name} ({cat})"
 
 
-def _hit_confidence(kind: str) -> str:
-    """Layer A hits are edit-based carriers; space homoglyphs are weaker context."""
-    return "informational" if kind == "space" else "probable"
+def _hit_confidence(kind: str, *, preserved: bool = False) -> str:
+    """Layer A hits are edit-based carriers; space homoglyphs and preserved bidi controls are weaker context."""
+    return "informational" if kind == "space" or preserved else "probable"
 
 
 @dataclass
@@ -586,6 +586,7 @@ class CharHit:
     count: int
     kind: str  # strip | bidi | tag_chars | variation_selector | zwj_family | private_use | noncharacter | reserved_ignorable | space | confusable | other_cf
     samples: list[int] = field(default_factory=list)  # character offsets
+    preserved: bool = False
 
 
 @dataclass
@@ -605,7 +606,7 @@ class TextInspectReport:
                     "label": h.label,
                     "count": h.count,
                     "kind": h.kind,
-                    "confidence": _hit_confidence(h.kind),
+                    "confidence": _hit_confidence(h.kind, preserved=h.preserved),
                     "sample_offsets": h.samples[:10],
                 }
                 for h in self.hits
@@ -621,6 +622,7 @@ def inspect_text(
     strip_emoji_glue: bool = False,
 ) -> TextInspectReport:
     buckets: dict[tuple[int, str], list[int]] = {}
+    preserved_all: dict[tuple[int, str], bool] = {}
     prev_kept: str | None = None
     valid_flag_tags = _valid_flag_tag_indices(text)
     valid_bidi_embeddings = _valid_bidi_embedding_indices(text)
@@ -643,8 +645,13 @@ def inspect_text(
             if not _is_glue(ord(ch)):
                 prev_kept = out_char
             continue
-        key = (ord(ch), kind)
+        cp = ord(ch)
+        key = (cp, kind)
         buckets.setdefault(key, []).append(i)
+        is_preserved_bidi = kind == "bidi" and (
+            cp in _PRESERVABLE_BIDI_CPS or i in valid_bidi_embeddings
+        )
+        preserved_all[key] = preserved_all.get(key, True) and is_preserved_bidi
         if action == "replace":
             prev_kept = out_char
         # strip: prev_kept unchanged
@@ -661,6 +668,7 @@ def inspect_text(
                 count=len(offsets),
                 kind=kind,
                 samples=offsets[:10],
+                preserved=preserved_all[(cp, kind)],
             )
         )
         total += len(offsets)
@@ -799,7 +807,7 @@ def human_report(report: TextInspectReport) -> str:
         lines.append("Hits:")
         for h in report.hits:
             lines.append(
-                f"  [{h.kind}/{_hit_confidence(h.kind)}] {h.label} x{h.count} @ {h.samples[:5]}"
+                f"  [{h.kind}/{_hit_confidence(h.kind, preserved=h.preserved)}] {h.label} x{h.count} @ {h.samples[:5]}"
             )
     for n in report.notes:
         lines.append(f"Note: {n}")

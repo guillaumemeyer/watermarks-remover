@@ -561,12 +561,11 @@ def classify_finding_confidence(finding: str) -> str:
     """
     t = finding.lower()
 
-    # Layer A space homoglyphs are weaker context than invisible carriers, and
-    # text_hit_confidence() already says so on the text path. Container formats
-    # (markdown/HTML) are classified here instead, so without this the very same
-    # non-breaking space reads "informational" in a .txt and "probable" in a .md,
-    # and only the .md makes the file actionable.
-    if t.startswith("layer-a") and t.endswith("(space)"):
+    # Layer A space homoglyphs and bidi controls kept by default cleaning are
+    # weaker context than stripped invisible carriers, and text_hit_confidence()
+    # already says so on the text path. Container formats (markdown/HTML/etc.)
+    # are classified here instead, so keep both paths in parity.
+    if t.startswith("layer-a") and (t.endswith("(space)") or t.endswith("(bidi, preserved)")):
         return "informational"
 
     if any(

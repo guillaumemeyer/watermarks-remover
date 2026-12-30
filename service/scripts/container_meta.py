@@ -2872,6 +2872,13 @@ def _layer_a_body_part(name: str, fmt: str) -> bool:
     return False
 
 
+def _layer_a_finding_kind(hit: dict) -> str:
+    kind = hit["kind"]
+    if kind == "bidi" and hit.get("confidence") == "informational":
+        return "bidi, preserved"
+    return kind
+
+
 def _inspect_container_body_layer_a(
     data: bytes, fmt: str, budget: list[int] | None = None
 ) -> list[tuple[str, dict]]:
@@ -4964,7 +4971,9 @@ def inspect_container(
         layer_a_total = ta["suspicious_total"]
         layer_a_hits = ta["hits"]
         for h in layer_a_hits:
-            findings.append(f"layer-a: {h['codepoint']} {h['label']} x{h['count']} ({h['kind']})")
+            findings.append(
+                f"layer-a: {h['codepoint']} {h['label']} x{h['count']} ({_layer_a_finding_kind(h)})"
+            )
     elif fmt == "epub":
         from text_unicode import inspect_text  # local import to avoid cycles
 
@@ -4986,7 +4995,7 @@ def inspect_container(
                             layer_a_hits.append(h)
                             findings.append(
                                 f"layer-a ({info.filename}): {h['codepoint']} {h['label']} "
-                                f"x{h['count']} ({h['kind']})"
+                                f"x{h['count']} ({_layer_a_finding_kind(h)})"
                             )
         except zipfile.BadZipFile:
             pass
@@ -4997,7 +5006,7 @@ def inspect_container(
                 layer_a_hits.append(h)
                 findings.append(
                     f"layer-a ({part_name}): {h['codepoint']} {h['label']} "
-                    f"x{h['count']} ({h['kind']})"
+                    f"x{h['count']} ({_layer_a_finding_kind(h)})"
                 )
 
     notes: list[str] = []

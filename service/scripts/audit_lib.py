@@ -19,9 +19,9 @@ from score_stylometry import score_text_stylometry
 from text_unicode import inspect_text
 
 
-def text_hit_confidence(kind: str) -> str:
-    """Layer A space homoglyphs are weaker context than invisible carriers."""
-    return "informational" if kind == "space" else "probable"
+def text_hit_confidence(kind: str, *, preserved: bool = False) -> str:
+    """Layer A space homoglyphs and preserved bidi controls are weaker context."""
+    return "informational" if kind == "space" or preserved else "probable"
 
 
 def text_findings(report: Any) -> tuple[list[str], list[str], int]:
@@ -29,7 +29,7 @@ def text_findings(report: Any) -> tuple[list[str], list[str], int]:
     findings: list[str] = []
     confidences: list[str] = []
     for h in report.hits:
-        conf = text_hit_confidence(h.kind)
+        conf = text_hit_confidence(h.kind, preserved=getattr(h, "preserved", False))
         findings.append(f"layer-a [{h.kind}] {h.label} x{h.count}")
         confidences.append(conf)
     return findings, confidences, report.suspicious_total
