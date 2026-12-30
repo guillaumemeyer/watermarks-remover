@@ -1601,6 +1601,10 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 results.append({"name": name, "ok": False, "error": str(e)})
                 continue
+            except Exception as e:
+                self.log_error("inspect batch entry error for %r: %r", name, e)
+                results.append({"name": name, "ok": False, "error": "internal error"})
+                continue
             results.append({"name": name, **payload})
         self._respond(HTTPStatus.OK, {"ok": True, "results": results})
 
@@ -1618,6 +1622,10 @@ class Handler(BaseHTTPRequestHandler):
                 payload = _detect_payload(data, name)
             except ValueError as e:
                 results.append({"name": name, "ok": False, "error": str(e)})
+                continue
+            except Exception as e:
+                self.log_error("detect batch entry error for %r: %r", name, e)
+                results.append({"name": name, "ok": False, "error": "internal error"})
                 continue
             results.append({"name": name, **payload})
         self._respond(HTTPStatus.OK, {"ok": True, "results": results})
@@ -1637,6 +1645,10 @@ class Handler(BaseHTTPRequestHandler):
                 payload = _clean_payload(data, name, options)
             except ValueError as e:
                 results.append({"name": name, "ok": False, "error": str(e)})
+                continue
+            except Exception as e:
+                self.log_error("clean batch entry error for %r: %r", name, e)
+                results.append({"name": name, "ok": False, "error": "internal error"})
                 continue
             results.append({"name": name, **payload})
         self._respond(HTTPStatus.OK, {"ok": True, "results": results})

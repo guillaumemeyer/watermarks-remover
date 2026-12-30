@@ -642,6 +642,25 @@ def test_batch_one_bad_option_does_not_abort_others(conn):
     assert results["b.txt"]["ok"] is True
 
 
+@pytest.mark.parametrize(
+    ("endpoint", "bad"),
+    [
+        # Not a zip archive: clean_docx raises BadZipFile.
+        ("/clean/batch", {"file": _b64(b"PK\x03\x04 truncated"), "name": "bad.docx"}),
+        # Longer than any file system allows: write_bytes raises OSError.
+        ("/clean/batch", {"file": _b64(b"x"), "name": "n" * 300 + ".md"}),
+        ("/inspect/batch", {"file": _b64(b"x"), "name": "n" * 300 + ".md"}),
+        ("/detect/batch", {"file": _b64(b"x"), "name": "n" * 300 + ".md"}),
+    ],
+)
+def test_batch_unreadable_file_does_not_abort_others(conn, endpoint, bad):
+    good = {"file": _b64(b"# hello\n"), "name": "good.md"}
+    status, body = _post(conn, endpoint, {"files": [bad, good]})
+    assert status == 200
+    assert [r["ok"] for r in body["results"]] == [False, True]
+    assert body["results"][0]["error"] == "internal error"
+
+
 def test_batch_empty_files_rejected(conn):
     status, body = _post(conn, "/inspect/batch", {"files": []})
     assert status == 400
