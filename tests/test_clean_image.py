@@ -496,3 +496,65 @@ def test_clean_image_exiftool_preserves_orientation_and_icc(tmp_path: Path, monk
     assert "@" in cmd
     assert "-Orientation#" in cmd
     assert "-ICC_Profile" in cmd
+
+
+def test_strip_png_keeps_large_clean_iccp_and_drops_large_marked_iccp():
+    sig = b"\x89PNG\r\n\x1a\n"
+    ihdr = _png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+    idat = _png_chunk(b"IDAT", zlib.compress(b"\x00\x00\x00"))
+    iend = _png_chunk(b"IEND", b"")
+
+    large_clean = b"LargeICC\x00\x00" + zlib.compress(b"A" * (1_200_000))
+    cleaned_ok, _ = strip_png(
+        sig + ihdr + _png_chunk(b"iCCP", large_clean) + idat + iend, strip_all_text=True
+    )
+    assert dict(_png_chunks(cleaned_ok)).get(b"iCCP") == large_clean
+
+    # Marker placed across the 64 KiB streaming boundary past 1 MiB.
+    large_marked_body = b"A" * (1_100_000) + b"OpenAI" + b"B" * 100
+    large_marked = b"LargeICC\x00\x00" + zlib.compress(large_marked_body)
+    cleaned_drop, _ = strip_png(
+        sig + ihdr + _png_chunk(b"iCCP", large_marked) + idat + iend, strip_all_text=True
+    )
+    assert b"iCCP" not in dict(_png_chunks(cleaned_drop))
+
+
+def test_embedded_data_uri_rewrites_exif_while_keeping_orientation():
+    from container_meta import _clean_embedded_data_uris
+
+    tiff = _exif_tiff_with_orientation_and_software(6, b"OpenAI Generator")
+    app1 = b"Exif\x00\x00" + tiff
+    jpeg = JPEG_1X1[:2] + b"\xff\xe1" + struct.pack(">H", len(app1) + 2) + app1 + JPEG_1X1[2:]
+    uri = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
+    html = f'<img src="{uri}">'
+
+    cleaned_html, actions = _clean_embedded_data_uris(html, strip_all_metadata=True)
+    assert actions
+    assert cleaned_html != html
+    b64_out = cleaned_html.split("base64,", 1)[1].split('"', 1)[0]
+    out_bytes = base64.b64decode(b64_out)
+    app1_list = [p for m, p in _jpeg_segments(out_bytes) if m == 0xE1]
+    assert len(app1_list) == 1
+    assert _extract_exif_orientation(app1_list[0]) == 6
+    assert b"OpenAI" not in app1_list[0]
+
+
+def test_strip_tiff_keeps_clean_icc_and_drops_tainted_icc():
+    from image_meta import strip_tiff
+
+    def _tiff_with_icc(icc_bytes: bytes) -> bytes:
+        hdr = b"II*\x00" + struct.pack("<I", 8)
+        # 2 entries: Orientation (274) = 6, ICCProfile (34675) = icc_bytes
+        icc_off = 8 + 2 + 2 * 12 + 4
+        e1 = struct.pack("<HHIHH", 274, 3, 1, 6, 0)
+        e2 = struct.pack("<HHII", 34675, 7, len(icc_bytes), icc_off)
+        return hdr + struct.pack("<H", 2) + e1 + e2 + struct.pack("<I", 0) + icc_bytes
+
+    clean_icc = b"clean-srgb-icc-bytes"
+    cleaned_ok, _ = strip_tiff(_tiff_with_icc(clean_icc), strip_all_metadata=True)
+    assert clean_icc in cleaned_ok
+
+    tainted_icc = b"icc-with-c2pa-marker"
+    cleaned_drop, actions = strip_tiff(_tiff_with_icc(tainted_icc), strip_all_metadata=True)
+    assert tainted_icc not in cleaned_drop
+    assert any("34675" in a for a in actions)

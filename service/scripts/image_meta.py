@@ -1148,7 +1148,6 @@ _TIFF_KEEP_TAGS = frozenset(
         33421,
         33422,
         33423,
-        34675,
         34676,
         *range(50706, 50742),  # DNG structural tags
     }
@@ -1974,20 +1973,40 @@ def _minimal_orientation_tiff(orientation: int) -> bytes:
     )
 
 
+_ICC_SCAN_CHUNK_BYTES = 64 * 1024
+_ICC_SCAN_OVERLAP = max(len(m) for m in AI_META_HINTS + C2PA_MARKERS)
+
+
 def _png_iccp_has_markers(payload: bytes) -> bool:
-    """True when a PNG iCCP chunk carries AI/C2PA markers or exceeds the inflate cap."""
-    if _contains_any(payload, AI_META_HINTS + C2PA_MARKERS):
+    """True when a PNG iCCP chunk carries AI/C2PA markers.
+
+    Inflates in bounded chunks with overlap so clean profiles larger than the
+    PNG text cap are preserved without unbounded memory growth.
+    """
+    needles = AI_META_HINTS + C2PA_MARKERS
+    if _contains_any(payload, needles):
         return True
     _name, sep, rest = payload.partition(b"\x00")
     if not sep or len(rest) < 2:
         return False
+    dec = zlib.decompressobj()
+    pending = rest[1:]
+    tail = b""
     try:
-        profile = _zlib_decompress_bounded(rest[1:])
-    except PngTextBudgetExceeded:
-        return True
+        while pending:
+            chunk = dec.decompress(pending, max_length=_ICC_SCAN_CHUNK_BYTES)
+            if chunk:
+                window = tail + chunk
+                if _contains_any(window, needles):
+                    return True
+                tail = window[-_ICC_SCAN_OVERLAP:]
+            pending = dec.unconsumed_tail
+        final = dec.flush()
+        if final and _contains_any(tail + final, needles):
+            return True
     except zlib.error:
         return False
-    return bool(_contains_any(profile, AI_META_HINTS + C2PA_MARKERS))
+    return False
 
 
 def _jpeg_icc_has_markers(data: bytes) -> bool:
@@ -2063,7 +2082,7 @@ def strip_png(data: bytes, *, strip_all_text: bool = True) -> tuple[bytes, list[
                     min_exif = _minimal_orientation_tiff(orientation)
                     if payload != min_exif:
                         out.extend(_png_chunk(b"eXIf", min_exif))
-                        actions.append(f"strip chunk eXIf (keep orientation={orientation})")
+                        actions.append(f"drop chunk eXIf metadata (keep orientation={orientation})")
                         drop = True
                 else:
                     drop = True
@@ -2183,7 +2202,9 @@ def strip_jpeg(data: bytes, *, strip_all_app: bool = True) -> tuple[bytes, list[
                             out.extend(b"\xff\xe1")
                             out.extend(struct.pack(">H", len(min_payload) + 2))
                             out.extend(min_payload)
-                            actions.append(f"strip APP1 EXIF (keep orientation={orientation})")
+                            actions.append(
+                                f"drop APP1 EXIF metadata (keep orientation={orientation})"
+                            )
                             drop = True
                         else:
                             keep = True
@@ -2256,7 +2277,9 @@ def strip_webp(data: bytes, *, strip_all_metadata: bool = True) -> tuple[bytes, 
                 if orientation is not None:
                     min_exif = _minimal_orientation_tiff(orientation)
                     if payload != min_exif:
-                        actions.append(f"strip WebP chunk EXIF (keep orientation={orientation})")
+                        actions.append(
+                            f"drop WebP chunk EXIF metadata (keep orientation={orientation})"
+                        )
                     kept.append((fourcc, min_exif, b""))
                 else:
                     actions.append("drop WebP chunk EXIF")
