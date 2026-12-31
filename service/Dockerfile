@@ -59,6 +59,14 @@ COPY scripts /app/scripts
 # umask: world-readable everywhere, execute bit for directories only (#131).
 RUN chmod -R a+rX /app/scripts
 
+# Core image does not install transformers, so the repo's mlm step cannot run
+# here. Ship a paraphrase-only default at WORKDIR-relative
+# config/clean_strategy.json so POST /clean on text works once
+# WATERMARKS_REWRITE_* is configured (#524).
+RUN mkdir -p /app/config \
+    && printf '{"default_strategy": "paraphrase@0.8"}\n' > /app/config/clean_strategy.json \
+    && chmod -R a+rX /app/config
+
 RUN python3 -m pip install --no-cache-dir "pip==26.2.1"
 
 # Unprivileged runtime user. The service only reads request bodies and writes
