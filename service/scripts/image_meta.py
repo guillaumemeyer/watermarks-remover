@@ -1148,7 +1148,6 @@ _TIFF_KEEP_TAGS = frozenset(
         33421,
         33422,
         33423,
-        34675,
         34676,
         *range(50706, 50742),  # DNG structural tags
     }
@@ -1937,6 +1936,118 @@ def _png_chunk(ctype: bytes, payload: bytes) -> bytes:
     return struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", crc)
 
 
+def _extract_exif_orientation(exif_bytes: bytes) -> int | None:
+    """Return non-identity EXIF Orientation (2..8) from IFD0, or None."""
+    tiff = exif_bytes[6:] if exif_bytes.startswith(b"Exif\x00\x00") else exif_bytes
+    try:
+        bo, bigtiff, ifds = _parse_tiff_ifds(tiff)
+    except ValueError:
+        return None
+    if bigtiff or len(tiff) < 8:
+        return None
+    first = struct.unpack(bo + "I", tiff[4:8])[0]
+    ifd0 = ifds.get(first)
+    if ifd0 is None:
+        return None
+    for ent in ifd0["entries"]:
+        if (
+            ent["tag"] == 0x0112
+            and ent["type"] == 3
+            and ent["count"] == 1
+            and ent["value_offset"] is None
+            and len(ent["value"]) >= 2
+        ):
+            val = struct.unpack(bo + "H", ent["value"][:2])[0]
+            return val if 2 <= val <= 8 else None
+    return None
+
+
+def _minimal_orientation_tiff(orientation: int) -> bytes:
+    """Build a minimal 26-byte big-endian TIFF holding only IFD0 Orientation."""
+    return (
+        b"MM\x00*"
+        + struct.pack(">I", 8)
+        + struct.pack(">H", 1)
+        + struct.pack(">HHIHH", 0x0112, 3, 1, orientation, 0)
+        + struct.pack(">I", 0)
+    )
+
+
+_ICC_SCAN_CHUNK_BYTES = 64 * 1024
+_ICC_SCAN_OVERLAP = max(len(m) for m in AI_META_HINTS + C2PA_MARKERS)
+
+
+def _png_iccp_has_markers(payload: bytes) -> bool:
+    """True when a PNG iCCP chunk carries AI/C2PA markers.
+
+    Inflates in bounded chunks with overlap so clean profiles larger than the
+    PNG text cap are preserved without unbounded memory growth.
+    """
+    needles = AI_META_HINTS + C2PA_MARKERS
+    if _contains_any(payload, needles):
+        return True
+    _name, sep, rest = payload.partition(b"\x00")
+    if not sep or len(rest) < 2:
+        return False
+    dec = zlib.decompressobj()
+    pending = rest[1:]
+    tail = b""
+    try:
+        while pending and not dec.eof:
+            chunk = dec.decompress(pending, max_length=_ICC_SCAN_CHUNK_BYTES)
+            if chunk:
+                window = tail + chunk
+                if _contains_any(window, needles):
+                    return True
+                tail = window[-_ICC_SCAN_OVERLAP:]
+            if not dec.unconsumed_tail:
+                break
+            pending = dec.unconsumed_tail
+        final = dec.flush()
+        if final and _contains_any(tail + final, needles):
+            return True
+    except zlib.error:
+        return False
+    return False
+
+
+def _jpeg_icc_has_markers(data: bytes) -> bool:
+    """True when JPEG APP2 ICC_PROFILE segments carry AI/C2PA markers."""
+    chunks: list[tuple[int, bytes]] = []
+    i = 2
+    n = len(data)
+    while i + 4 <= n:
+        if data[i] != 0xFF:
+            break
+        while i < n and data[i] == 0xFF:
+            i += 1
+        if i >= n:
+            break
+        marker = data[i]
+        i += 1
+        if marker in (0xD9, 0xDA):
+            break
+        if marker == 0xD8 or (0xD0 <= marker <= 0xD7):
+            continue
+        if i + 2 > n:
+            break
+        seglen = struct.unpack(">H", data[i : i + 2])[0]
+        if seglen < 2 or i + seglen > n:
+            break
+        payload = data[i + 2 : i + seglen]
+        if marker == 0xE2 and payload.startswith(b"ICC_PROFILE\x00"):
+            if _contains_any(payload, AI_META_HINTS + C2PA_MARKERS):
+                return True
+            if len(payload) > 14:
+                chunks.append((payload[12], payload[14:]))
+        i += seglen
+    if len(chunks) > 1:
+        chunks.sort(key=lambda item: item[0])
+        joined = b"".join(body for _, body in chunks)
+        return bool(_contains_any(joined, AI_META_HINTS + C2PA_MARKERS))
+    return False
+
+
 def strip_png(data: bytes, *, strip_all_text: bool = True) -> tuple[bytes, list[str]]:
     if not data.startswith(PNG_SIG):
         raise ValueError("not PNG")
@@ -1965,7 +2076,24 @@ def strip_png(data: bytes, *, strip_all_text: bool = True) -> tuple[bytes, list[
         name = ctype.decode("latin-1", errors="replace")
 
         drop = False
-        if ctype in (b"eXIf", b"caBX") or ctype.startswith(b"c2"):
+        if ctype == b"eXIf":
+            has_markers = bool(_contains_any(payload, AI_META_HINTS + C2PA_MARKERS))
+            if strip_all_text or has_markers:
+                orientation = _extract_exif_orientation(payload)
+                if orientation is not None:
+                    min_exif = _minimal_orientation_tiff(orientation)
+                    if payload != min_exif:
+                        out.extend(_png_chunk(b"eXIf", min_exif))
+                        actions.append(f"drop chunk eXIf metadata (keep orientation={orientation})")
+                        drop = True
+                else:
+                    drop = True
+                    actions.append("drop chunk eXIf")
+        elif ctype == b"iCCP":
+            if _png_iccp_has_markers(payload):
+                drop = True
+                actions.append("drop chunk iCCP (AI/C2PA markers)")
+        elif ctype == b"caBX" or ctype.startswith(b"c2"):
             drop = True
             actions.append(f"drop chunk {name}")
         elif ctype in (b"tEXt", b"zTXt", b"iTXt"):
@@ -2006,6 +2134,7 @@ def strip_jpeg(data: bytes, *, strip_all_app: bool = True) -> tuple[bytes, list[
         raise ValueError("not JPEG")
     actions: list[str] = []
     out = bytearray(JPEG_SOI)
+    drop_icc = _jpeg_icc_has_markers(data)
     i = 2
     n = len(data)
     while i < n:
@@ -2059,6 +2188,37 @@ def strip_jpeg(data: bytes, *, strip_all_app: bool = True) -> tuple[bytes, list[
             if marker == 0xEB:  # APP11 JUMBF/C2PA
                 drop = True
                 actions.append("drop APP11 (C2PA/JUMBF)")
+            elif marker == 0xE2 and payload.startswith(b"ICC_PROFILE\x00"):
+                if drop_icc:
+                    drop = True
+                    actions.append("drop APP2 ICC_PROFILE (AI/C2PA markers)")
+                else:
+                    keep = True
+            elif marker == 0xE1 and payload.startswith(b"Exif\x00\x00"):
+                has_markers = bool(_contains_any(payload, AI_META_HINTS + C2PA_MARKERS))
+                if strip_all_app or has_markers:
+                    orientation = _extract_exif_orientation(payload)
+                    if orientation is not None:
+                        min_payload = b"Exif\x00\x00" + _minimal_orientation_tiff(orientation)
+                        if payload != min_payload:
+                            out.extend(b"\xff\xe1")
+                            out.extend(struct.pack(">H", len(min_payload) + 2))
+                            out.extend(min_payload)
+                            actions.append(
+                                f"drop APP1 EXIF metadata (keep orientation={orientation})"
+                            )
+                            drop = True
+                        else:
+                            keep = True
+                    else:
+                        drop = True
+                        actions.append(
+                            "drop APP1 (AI/C2PA markers)"
+                            if has_markers and not strip_all_app
+                            else "drop APP1"
+                        )
+                else:
+                    keep = True
             elif strip_all_app and marker != 0xE0:
                 # keep APP0 (JFIF) by default
                 drop = True
@@ -2101,15 +2261,41 @@ def strip_webp(data: bytes, *, strip_all_metadata: bool = True) -> tuple[bytes, 
     metadata_flags = {b"ICCP": 0x20, b"EXIF": 0x08, b"XMP ": 0x04}
 
     for fourcc, payload, padding in chunks:
-        drop = fourcc.upper() == b"C2PA"
-        if fourcc in metadata_flags:
-            drop = strip_all_metadata or bool(_contains_any(payload, AI_META_HINTS + C2PA_MARKERS))
-        if drop:
+        if fourcc.upper() == b"C2PA":
             name = fourcc.decode("latin-1", errors="replace")
             actions.append(f"drop WebP chunk {name}")
-            removed_flags |= metadata_flags.get(fourcc, 0)
-        else:
-            kept.append((fourcc, payload, padding))
+            continue
+        if fourcc == b"ICCP":
+            if _contains_any(payload, AI_META_HINTS + C2PA_MARKERS):
+                actions.append("drop WebP chunk ICCP (AI/C2PA markers)")
+                removed_flags |= metadata_flags[fourcc]
+            else:
+                kept.append((fourcc, payload, padding))
+            continue
+        if fourcc == b"EXIF":
+            has_markers = bool(_contains_any(payload, AI_META_HINTS + C2PA_MARKERS))
+            if strip_all_metadata or has_markers:
+                orientation = _extract_exif_orientation(payload)
+                if orientation is not None:
+                    min_exif = _minimal_orientation_tiff(orientation)
+                    if payload != min_exif:
+                        actions.append(
+                            f"drop WebP chunk EXIF metadata (keep orientation={orientation})"
+                        )
+                    kept.append((fourcc, min_exif, b""))
+                else:
+                    actions.append("drop WebP chunk EXIF")
+                    removed_flags |= metadata_flags[fourcc]
+            else:
+                kept.append((fourcc, payload, padding))
+            continue
+        if fourcc == b"XMP " and (
+            strip_all_metadata or _contains_any(payload, AI_META_HINTS + C2PA_MARKERS)
+        ):
+            actions.append("drop WebP chunk XMP ")
+            removed_flags |= metadata_flags[fourcc]
+            continue
+        kept.append((fourcc, payload, padding))
 
     body = bytearray(WEBP_SIG)
     for fourcc, payload, padding in kept:
@@ -2266,6 +2452,10 @@ def clean_image(
                 [
                     exiftool,
                     "-all=",
+                    "-tagsFromFile",
+                    "@",
+                    "-Orientation#",
+                    "-ICC_Profile",
                     "-overwrite_original",
                     safe_arg(str(dest)),
                 ],

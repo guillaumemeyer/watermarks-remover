@@ -19,6 +19,7 @@ JPEG_1X1 = base64.b64decode(
 )
 
 from image_meta import (
+    _extract_exif_orientation,
     clean_image,
     detect_format,
     inspect_webp,
@@ -294,3 +295,266 @@ def test_webp_size_mismatch_is_not_rewritten():
         assert "size mismatch" in str(error)
     else:
         raise AssertionError("WebP with a size mismatch should not be rewritten")
+
+
+def _exif_tiff_with_orientation_and_software(
+    orientation: int, software: bytes, *, little_endian: bool = True
+) -> bytes:
+    """Build a valid TIFF IFD0 with Orientation (0x0112) and Software (0x0131)."""
+    bo = "<" if little_endian else ">"
+    hdr = b"II*\x00" if little_endian else b"MM\x00*"
+    sw = software + b"\x00"
+    ifd_offset = 8
+    sw_offset = ifd_offset + 2 + 2 * 12 + 4
+    orient_val = struct.pack(bo + "HH", orientation, 0)
+    e1 = struct.pack(bo + "HHI", 0x0112, 3, 1) + orient_val
+    e2 = struct.pack(bo + "HHII", 0x0131, 2, len(sw), sw_offset)
+    return (
+        hdr
+        + struct.pack(bo + "I", ifd_offset)
+        + struct.pack(bo + "H", 2)
+        + e1
+        + e2
+        + struct.pack(bo + "I", 0)
+        + sw
+    )
+
+
+def _jpeg_segments(data: bytes) -> list[tuple[int, bytes]]:
+    segs: list[tuple[int, bytes]] = []
+    pos = 2
+    while pos + 4 <= len(data):
+        assert data[pos] == 0xFF
+        marker = data[pos + 1]
+        pos += 2
+        if marker in (0xD9, 0xDA):
+            break
+        length = struct.unpack(">H", data[pos : pos + 2])[0]
+        segs.append((marker, data[pos + 2 : pos + length]))
+        pos += length
+    return segs
+
+
+def _png_chunks(data: bytes) -> list[tuple[bytes, bytes]]:
+    chunks: list[tuple[bytes, bytes]] = []
+    pos = 8
+    while pos + 8 <= len(data):
+        length = struct.unpack(">I", data[pos : pos + 4])[0]
+        ctype = data[pos + 4 : pos + 8]
+        payload = data[pos + 8 : pos + 8 + length]
+        chunks.append((ctype, payload))
+        pos += 12 + length
+        if ctype == b"IEND":
+            break
+    return chunks
+
+
+def test_strip_jpeg_preserves_orientation_and_clean_icc_drops_tainted():
+    tiff = _exif_tiff_with_orientation_and_software(6, b"OpenAI Generator", little_endian=True)
+    app1 = b"Exif\x00\x00" + tiff
+    icc = b"ICC_PROFILE\x00\x01\x01fake-display-p3-profile"
+    other_app2 = b"MPF\x00extra-app2"
+    seg = (
+        b"\xff\xe1"
+        + struct.pack(">H", len(app1) + 2)
+        + app1
+        + b"\xff\xe2"
+        + struct.pack(">H", len(icc) + 2)
+        + icc
+        + b"\xff\xe2"
+        + struct.pack(">H", len(other_app2) + 2)
+        + other_app2
+    )
+    data = JPEG_1X1[:2] + seg + JPEG_1X1[2:]
+
+    for strip_all in (True, False):
+        cleaned, _ = strip_jpeg(data, strip_all_app=strip_all)
+        segs = _jpeg_segments(cleaned)
+        app1_list = [p for m, p in segs if m == 0xE1]
+        app2_list = [p for m, p in segs if m == 0xE2]
+        assert len(app1_list) == 1
+        assert _extract_exif_orientation(app1_list[0]) == 6
+        assert b"OpenAI" not in app1_list[0]
+        assert icc in app2_list
+        if strip_all:
+            assert other_app2 not in app2_list
+        # Idempotent on a second pass.
+        cleaned2, _ = strip_jpeg(cleaned, strip_all_app=strip_all)
+        assert cleaned2 == cleaned
+
+    # Identity orientation (1) drops EXIF entirely in strip-all mode.
+    tiff1 = _exif_tiff_with_orientation_and_software(1, b"Camera")
+    app1_norm = b"\xff\xe1" + struct.pack(">H", len(tiff1) + 8) + b"Exif\x00\x00" + tiff1
+    cleaned_norm, _ = strip_jpeg(JPEG_1X1[:2] + app1_norm + JPEG_1X1[2:], strip_all_app=True)
+    assert not [p for m, p in _jpeg_segments(cleaned_norm) if m == 0xE1]
+
+    # Multi-chunk ICC with a marker split across chunks is dropped completely.
+    c1 = b"ICC_PROFILE\x00\x01\x02prefix-Open"
+    c2 = b"ICC_PROFILE\x00\x02\x02AI-suffix"
+    tainted = (
+        JPEG_1X1[:2]
+        + b"\xff\xe2"
+        + struct.pack(">H", len(c1) + 2)
+        + c1
+        + b"\xff\xe2"
+        + struct.pack(">H", len(c2) + 2)
+        + c2
+        + JPEG_1X1[2:]
+    )
+    cleaned_tainted, _ = strip_jpeg(tainted, strip_all_app=True)
+    assert not [p for m, p in _jpeg_segments(cleaned_tainted) if m == 0xE2]
+
+
+def test_strip_png_preserves_orientation_and_clean_icc_drops_tainted():
+    sig = b"\x89PNG\r\n\x1a\n"
+    ihdr = _png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+    idat = _png_chunk(b"IDAT", zlib.compress(b"\x00\x00\x00"))
+    iend = _png_chunk(b"IEND", b"")
+    exif_ai = _exif_tiff_with_orientation_and_software(6, b"OpenAI")
+    exif_clean = _exif_tiff_with_orientation_and_software(6, b"Camera")
+    clean_iccp = b"Display P3\x00\x00" + zlib.compress(b"clean-icc-profile")
+    tainted_iccp = b"Display P3\x00\x00" + zlib.compress(b"profile with c2pa marker")
+
+    data = sig + ihdr + _png_chunk(b"eXIf", exif_ai) + _png_chunk(b"iCCP", clean_iccp) + idat + iend
+    for strip_all in (True, False):
+        cleaned, _ = strip_png(data, strip_all_text=strip_all)
+        chunks = dict(_png_chunks(cleaned))
+        assert b"eXIf" in chunks
+        assert _extract_exif_orientation(chunks[b"eXIf"]) == 6
+        assert b"OpenAI" not in chunks[b"eXIf"]
+        assert chunks.get(b"iCCP") == clean_iccp
+        cleaned2, _ = strip_png(cleaned, strip_all_text=strip_all)
+        assert cleaned2 == cleaned
+
+    # Clean eXIf survives untouched in keep-non-ai mode.
+    keep_data = sig + ihdr + _png_chunk(b"eXIf", exif_clean) + idat + iend
+    kept_cleaned, _ = strip_png(keep_data, strip_all_text=False)
+    assert dict(_png_chunks(kept_cleaned))[b"eXIf"] == exif_clean
+
+    # Tainted iCCP (marker inside compressed payload) is dropped.
+    tainted_data = sig + ihdr + _png_chunk(b"iCCP", tainted_iccp) + idat + iend
+    cleaned_tainted, actions = strip_png(tainted_data, strip_all_text=True)
+    assert b"iCCP" not in dict(_png_chunks(cleaned_tainted))
+    assert any("iCCP" in a for a in actions)
+
+
+def test_strip_webp_preserves_orientation_and_clean_icc_drops_tainted():
+    exif_ai = _exif_tiff_with_orientation_and_software(6, b"OpenAI", little_endian=False)
+    clean_icc = b"clean-srgb-icc-profile"
+    # VP8X flags: 0x20 (ICC) | 0x08 (EXIF) | 0x04 (XMP) = 0x2C
+    data = _minimal_webp(
+        (b"VP8X", b"\x2c" + b"\x00" * 9),
+        (b"ICCP", clean_icc),
+        (b"VP8 ", b"image-data"),
+        (b"EXIF", exif_ai),
+        (b"XMP ", b"generator=OpenAI"),
+    )
+    for strip_all in (True, False):
+        cleaned, _ = strip_webp(data, strip_all_metadata=strip_all)
+        # VP8X keeps ICC (0x20) and EXIF (0x08), clears XMP (0x04).
+        assert cleaned[20] & 0x28 == 0x28
+        assert cleaned[20] & 0x04 == 0
+        assert clean_icc in cleaned
+        assert b"OpenAI" not in cleaned
+        cleaned2, _ = strip_webp(cleaned, strip_all_metadata=strip_all)
+        assert cleaned2 == cleaned
+
+    # Tainted ICCP and identity orientation (1) are both dropped and their VP8X flags cleared.
+    exif_norm = _exif_tiff_with_orientation_and_software(1, b"Camera")
+    tainted = _minimal_webp(
+        (b"VP8X", b"\x28" + b"\x00" * 9),
+        (b"ICCP", b"icc with c2pa marker"),
+        (b"VP8 ", b"image-data"),
+        (b"EXIF", exif_norm),
+    )
+    cleaned_tainted, _ = strip_webp(tainted, strip_all_metadata=True)
+    assert cleaned_tainted[20] & 0x28 == 0
+
+
+def test_clean_image_exiftool_preserves_orientation_and_icc(tmp_path: Path, monkeypatch):
+    import image_meta
+
+    src = tmp_path / "t.jpg"
+    dest = tmp_path / "t.cleaned.jpg"
+    src.write_bytes(JPEG_1X1)
+    cmds: list[list[str]] = []
+
+    def fake_run(cmd, *args, **kwargs):
+        cmds.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(
+        image_meta, "which", lambda name: "/fake/exiftool" if name == "exiftool" else None
+    )
+    monkeypatch.setattr(image_meta.subprocess, "run", fake_run)
+    clean_image(src, dest, strip_all_metadata=True)
+
+    assert len(cmds) == 1
+    cmd = cmds[0]
+    assert "-all=" in cmd
+    assert "-tagsFromFile" in cmd
+    assert "@" in cmd
+    assert "-Orientation#" in cmd
+    assert "-ICC_Profile" in cmd
+
+
+def test_strip_png_keeps_large_clean_iccp_and_drops_large_marked_iccp():
+    sig = b"\x89PNG\r\n\x1a\n"
+    ihdr = _png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+    idat = _png_chunk(b"IDAT", zlib.compress(b"\x00\x00\x00"))
+    iend = _png_chunk(b"IEND", b"")
+
+    large_clean = b"LargeICC\x00\x00" + zlib.compress(b"A" * (1_200_000))
+    cleaned_ok, _ = strip_png(
+        sig + ihdr + _png_chunk(b"iCCP", large_clean) + idat + iend, strip_all_text=True
+    )
+    assert dict(_png_chunks(cleaned_ok)).get(b"iCCP") == large_clean
+
+    # Marker straddles the exact 64 KiB streaming boundary past 1 MiB (17 * 65536 = 1_114_112).
+    large_marked_body = b"A" * (17 * 65536 - 3) + b"OpenAI" + b"B" * 100
+    large_marked = b"LargeICC\x00\x00" + zlib.compress(large_marked_body)
+    cleaned_drop, _ = strip_png(
+        sig + ihdr + _png_chunk(b"iCCP", large_marked) + idat + iend, strip_all_text=True
+    )
+    assert b"iCCP" not in dict(_png_chunks(cleaned_drop))
+
+
+def test_embedded_data_uri_rewrites_exif_while_keeping_orientation():
+    from container_meta import _clean_embedded_data_uris
+
+    tiff = _exif_tiff_with_orientation_and_software(6, b"OpenAI Generator")
+    app1 = b"Exif\x00\x00" + tiff
+    jpeg = JPEG_1X1[:2] + b"\xff\xe1" + struct.pack(">H", len(app1) + 2) + app1 + JPEG_1X1[2:]
+    uri = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
+    html = f'<img src="{uri}">'
+
+    cleaned_html, actions = _clean_embedded_data_uris(html, strip_all_metadata=True)
+    assert actions
+    assert cleaned_html != html
+    b64_out = cleaned_html.split("base64,", 1)[1].split('"', 1)[0]
+    out_bytes = base64.b64decode(b64_out)
+    app1_list = [p for m, p in _jpeg_segments(out_bytes) if m == 0xE1]
+    assert len(app1_list) == 1
+    assert _extract_exif_orientation(app1_list[0]) == 6
+    assert b"OpenAI" not in app1_list[0]
+
+
+def test_strip_tiff_keeps_clean_icc_and_drops_tainted_icc():
+    from image_meta import strip_tiff
+
+    def _tiff_with_icc(icc_bytes: bytes) -> bytes:
+        hdr = b"II*\x00" + struct.pack("<I", 8)
+        # 2 entries: Orientation (274) = 6, ICCProfile (34675) = icc_bytes
+        icc_off = 8 + 2 + 2 * 12 + 4
+        e1 = struct.pack("<HHIHH", 274, 3, 1, 6, 0)
+        e2 = struct.pack("<HHII", 34675, 7, len(icc_bytes), icc_off)
+        return hdr + struct.pack("<H", 2) + e1 + e2 + struct.pack("<I", 0) + icc_bytes
+
+    clean_icc = b"clean-srgb-icc-bytes"
+    cleaned_ok, _ = strip_tiff(_tiff_with_icc(clean_icc), strip_all_metadata=True)
+    assert clean_icc in cleaned_ok
+
+    tainted_icc = b"icc-with-c2pa-marker"
+    cleaned_drop, actions = strip_tiff(_tiff_with_icc(tainted_icc), strip_all_metadata=True)
+    assert tainted_icc not in cleaned_drop
+    assert any("34675" in a for a in actions)
