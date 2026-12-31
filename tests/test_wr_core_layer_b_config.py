@@ -42,17 +42,20 @@ def _service_block(compose_text: str, service: str) -> str:
     return m.group(1)
 
 
-def _environment_keys(service_block: str) -> set[str]:
+def _environment_mapping(service_block: str) -> dict[str, str]:
     m = re.search(r"^    environment:\n((?:      .*\n|\s*#.*\n)*)", service_block, re.M)
     assert m, "environment block not found"
-    return set(re.findall(r"^      ([A-Z0-9_]+):", m.group(1), re.M))
+    entries: dict[str, str] = {}
+    for key, raw_val in re.findall(r"^      ([A-Z0-9_]+):[ \t]*(.*)$", m.group(1), re.M):
+        entries[key] = raw_val.split("#", 1)[0].strip()
+    return entries
 
 
 def test_wr_core_forwards_rewrite_env_vars():
     block = _service_block(COMPOSE.read_text(encoding="utf-8"), "wr-core")
-    keys = _environment_keys(block)
-    missing = [var for var in REWRITE_ENV_VARS if var not in keys]
-    assert not missing, f"compose.yaml wr-core missing rewrite env vars: {missing}"
+    env = _environment_mapping(block)
+    mismatched = {var: env.get(var) for var in REWRITE_ENV_VARS if env.get(var) != f"${{{var}:-}}"}
+    assert not mismatched, f"compose.yaml wr-core rewrite env var mismatch: {mismatched}"
 
 
 def test_core_dockerfile_ships_transformers_free_default_strategy():
