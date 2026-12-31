@@ -1993,13 +1993,15 @@ def _png_iccp_has_markers(payload: bytes) -> bool:
     pending = rest[1:]
     tail = b""
     try:
-        while pending:
+        while pending and not dec.eof:
             chunk = dec.decompress(pending, max_length=_ICC_SCAN_CHUNK_BYTES)
             if chunk:
                 window = tail + chunk
                 if _contains_any(window, needles):
                     return True
                 tail = window[-_ICC_SCAN_OVERLAP:]
+            if not dec.unconsumed_tail:
+                break
             pending = dec.unconsumed_tail
         final = dec.flush()
         if final and _contains_any(tail + final, needles):

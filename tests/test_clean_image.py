@@ -510,8 +510,8 @@ def test_strip_png_keeps_large_clean_iccp_and_drops_large_marked_iccp():
     )
     assert dict(_png_chunks(cleaned_ok)).get(b"iCCP") == large_clean
 
-    # Marker placed across the 64 KiB streaming boundary past 1 MiB.
-    large_marked_body = b"A" * (1_100_000) + b"OpenAI" + b"B" * 100
+    # Marker straddles the exact 64 KiB streaming boundary past 1 MiB (17 * 65536 = 1_114_112).
+    large_marked_body = b"A" * (17 * 65536 - 3) + b"OpenAI" + b"B" * 100
     large_marked = b"LargeICC\x00\x00" + zlib.compress(large_marked_body)
     cleaned_drop, _ = strip_png(
         sig + ihdr + _png_chunk(b"iCCP", large_marked) + idat + iend, strip_all_text=True
